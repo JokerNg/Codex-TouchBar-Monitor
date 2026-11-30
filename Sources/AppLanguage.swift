@@ -150,9 +150,9 @@ enum L10n {
         isEnglish ? "Left \(text)" : "剩余 \(text)"
     }
 
-    static func yesterdayText(_ tokens: Int?) -> String {
-        guard let tokens else { return isEnglish ? "Yday --" : "昨--" }
-        return isEnglish ? "Yday \(compactTokens(tokens))" : "昨\(formatWan(tokens))"
+    static func todayLocalTokensText(_ tokens: Int?) -> String {
+        guard let tokens else { return isEnglish ? "Today --" : "今 --" }
+        return isEnglish ? "Today \(compactTokens(tokens))" : "今 \(formatWan(tokens))"
     }
 
     static func cumulativeText(_ tokens: Int?) -> String {

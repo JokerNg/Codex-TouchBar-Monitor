@@ -134,37 +134,12 @@ struct ResetCreditSummary: Equatable {
 }
 
 struct TokenUsageSummary: Equatable {
-    let yesterdayTokens: Int?
     let cumulativeTokens: Int?
     let dailyUsageBuckets: [DailyUsageBucket]
 
-    init(response: GetAccountUsageResponse, calendar: Calendar = .current, now: Date = Date()) {
+    init(response: GetAccountUsageResponse) {
         dailyUsageBuckets = response.dailyUsageBuckets ?? []
-
-        if !dailyUsageBuckets.isEmpty,
-           let yesterday = calendar.date(
-               byAdding: .day,
-               value: -1,
-               to: calendar.startOfDay(for: now)
-           ) {
-            let formatter = DateFormatter()
-            formatter.calendar = calendar
-            formatter.locale = Locale(identifier: "en_US_POSIX")
-            formatter.timeZone = calendar.timeZone
-            formatter.dateFormat = "yyyy-MM-dd"
-            let yesterdayKey = formatter.string(from: yesterday)
-            yesterdayTokens = dailyUsageBuckets
-                .filter { $0.startDate == yesterdayKey }
-                .reduce(0) { $0 + $1.tokens }
-        } else {
-            yesterdayTokens = nil
-        }
-
         cumulativeTokens = response.summary?.lifetimeTokens
-    }
-
-    var yesterdayText: String {
-        L10n.yesterdayText(yesterdayTokens)
     }
 
     var cumulativeText: String {

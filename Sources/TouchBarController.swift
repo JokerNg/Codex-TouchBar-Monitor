@@ -66,7 +66,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     }
 
     func updateLocalUsage(_ usage: LocalUsageSnapshot?, warning: String?) {
-        touchBarView.updateLocalUsage(usage, warning: warning)
+        touchBarView.updateLocalUsage(usage, warning: warning, state: currentState)
     }
 
     func applyDefaultPage() {

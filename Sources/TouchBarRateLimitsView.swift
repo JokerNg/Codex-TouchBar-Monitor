@@ -68,6 +68,14 @@ final class TouchBarRateLimitsView: NSView {
         reconcilePage()
         localCostView.update(snapshot: localUsage, warning: localUsageWarning)
 
+        let todayTokens: Int?
+        if let localUsage, localUsage.isComplete, Calendar.current.isDateInToday(localUsage.day) {
+            todayTokens = LocalUsageSnapshot.total(localUsage.today).tokens
+        } else {
+            todayTokens = nil
+        }
+        let todayText = L10n.todayLocalTokensText(todayTokens)
+
         let proOnly = state.fiveHour == nil && state.weekly != nil
         contentStack.setCustomSpacing(proOnly ? 8 : 2, after: codexIconButton)
         contentStack.setCustomSpacing(proOnly ? 2 : 8, after: rows)
@@ -77,7 +85,7 @@ final class TouchBarRateLimitsView: NSView {
             weeklyRow.isHidden = true
             proRow.update(
                 meter: weekly,
-                yesterdayText: state.tokenUsage?.yesterdayText ?? L10n.yesterdayText(nil),
+                todayText: todayText,
                 cumulativeText: state.tokenUsage?.cumulativeText ?? L10n.cumulativeText(nil)
             )
             return
@@ -88,7 +96,7 @@ final class TouchBarRateLimitsView: NSView {
             fiveHourRow.updateLimit(
                 title: L10n.fiveHour,
                 meter: fiveHour,
-                usageText: state.tokenUsage?.yesterdayText ?? L10n.yesterdayText(nil)
+                usageText: todayText
             )
         } else if state.lastUpdated != nil {
             fiveHourRow.isHidden = true
@@ -96,7 +104,7 @@ final class TouchBarRateLimitsView: NSView {
             fiveHourRow.isHidden = false
             fiveHourRow.updatePlaceholder(
                 title: L10n.fiveHour,
-                usageText: L10n.yesterdayText(nil),
+                usageText: todayText,
                 statusText: state.connectionState == .failed ? L10n.connectionFailed : L10n.connecting
             )
         }
@@ -116,12 +124,11 @@ final class TouchBarRateLimitsView: NSView {
         }
     }
 
-    func updateLocalUsage(_ usage: LocalUsageSnapshot?, warning: String?) {
+    func updateLocalUsage(_ usage: LocalUsageSnapshot?, warning: String?, state: RateLimitDisplayState) {
         localUsage = usage
         heatmapView.localUsage = usage
         localUsageWarning = warning
-        localCostView.update(snapshot: usage, warning: warning)
-        reconcilePage()
+        update(with: state)
     }
 
     func applyDefaultPage() {
@@ -552,8 +559,8 @@ private final class ProLimitRow: NSView {
     private let remainingLabel = NSTextField(labelWithString: "--")
     private let resetLabel = NSTextField(labelWithString: "--")
     private let batteryBar = SegmentedBatteryBar()
-    private let yesterdayLabel = NSTextField(labelWithString: "--")
-    private let yesterdaySeparatorLabel = NSTextField(labelWithString: "|")
+    private let todayLabel = NSTextField(labelWithString: "--")
+    private let todaySeparatorLabel = NSTextField(labelWithString: "|")
     private let separatorLabel = NSTextField(labelWithString: "|")
     private let cumulativeLabel = NSTextField(labelWithString: "--")
 
@@ -570,13 +577,13 @@ private final class ProLimitRow: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func update(meter: LimitMeter, yesterdayText: String, cumulativeText: String) {
+    func update(meter: LimitMeter, todayText: String, cumulativeText: String) {
         titleLabel.stringValue = L10n.weeklyLimit
         remainingLabel.stringValue = L10n.remaining(meter.remainingText)
         resetLabel.stringValue = meter.resetText
         batteryBar.remainingPercent = meter.remainingPercent
         batteryBar.isDimmed = false
-        yesterdayLabel.stringValue = yesterdayText
+        todayLabel.stringValue = todayText
         cumulativeLabel.stringValue = cumulativeText
     }
 
@@ -610,12 +617,12 @@ private final class ProLimitRow: NSView {
         batteryBar.translatesAutoresizingMaskIntoConstraints = false
         batteryBar.isDimmed = true
 
-        for label in [yesterdayLabel, cumulativeLabel] {
+        for label in [todayLabel, cumulativeLabel] {
             label.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)
             label.textColor = NSColor(calibratedRed: 0.65, green: 0.80, blue: 0.9, alpha: 0.82)
             label.lineBreakMode = .byTruncatingTail
         }
-        for separator in [yesterdaySeparatorLabel, separatorLabel] {
+        for separator in [todaySeparatorLabel, separatorLabel] {
             separator.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)
             separator.textColor = NSColor(calibratedRed: 0.16, green: 0.86, blue: 1.0, alpha: 0.66)
             separator.alignment = .center
@@ -623,7 +630,7 @@ private final class ProLimitRow: NSView {
 
         let header = NSView()
         let details = NSView()
-        for subview in [badgeContainer, titleLabel, remainingLabel, resetLabel, batteryBar, yesterdayLabel, yesterdaySeparatorLabel, separatorLabel, cumulativeLabel] {
+        for subview in [badgeContainer, titleLabel, remainingLabel, resetLabel, batteryBar, todayLabel, todaySeparatorLabel, separatorLabel, cumulativeLabel] {
             subview.translatesAutoresizingMaskIntoConstraints = false
         }
         header.translatesAutoresizingMaskIntoConstraints = false
@@ -632,8 +639,8 @@ private final class ProLimitRow: NSView {
         header.addSubview(titleLabel)
         header.addSubview(remainingLabel)
         header.addSubview(resetLabel)
-        header.addSubview(yesterdaySeparatorLabel)
-        header.addSubview(yesterdayLabel)
+        header.addSubview(todaySeparatorLabel)
+        header.addSubview(todayLabel)
         details.addSubview(batteryBar)
         details.addSubview(separatorLabel)
         details.addSubview(cumulativeLabel)
@@ -673,12 +680,12 @@ private final class ProLimitRow: NSView {
             batteryBar.widthAnchor.constraint(equalToConstant: 356),
             batteryBar.heightAnchor.constraint(equalToConstant: 12),
             batteryBar.centerYAnchor.constraint(equalTo: details.centerYAnchor),
-            yesterdaySeparatorLabel.widthAnchor.constraint(equalToConstant: 7),
-            yesterdaySeparatorLabel.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 360),
-            yesterdaySeparatorLabel.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-            yesterdayLabel.widthAnchor.constraint(equalToConstant: 79),
-            yesterdayLabel.leadingAnchor.constraint(equalTo: yesterdaySeparatorLabel.trailingAnchor, constant: 4),
-            yesterdayLabel.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+            todaySeparatorLabel.widthAnchor.constraint(equalToConstant: 7),
+            todaySeparatorLabel.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 360),
+            todaySeparatorLabel.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+            todayLabel.widthAnchor.constraint(equalToConstant: 79),
+            todayLabel.leadingAnchor.constraint(equalTo: todaySeparatorLabel.trailingAnchor, constant: 4),
+            todayLabel.centerYAnchor.constraint(equalTo: header.centerYAnchor),
             separatorLabel.widthAnchor.constraint(equalToConstant: 7),
             separatorLabel.leadingAnchor.constraint(equalTo: details.leadingAnchor, constant: 360),
             separatorLabel.centerYAnchor.constraint(equalTo: details.centerYAnchor),

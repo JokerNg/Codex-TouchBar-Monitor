@@ -13,7 +13,7 @@ Maintainer: [JokerNg](https://github.com/JokerNg)
 - Keeps the menu bar icon compact and uses it only for controls.
 - Runs without a Dock icon.
 - Continuously shows the 5-hour and weekly limits, remaining percentages, and reset times on the Touch Bar. Pro accounts without a 5-hour limit show only the weekly limit.
-- Shows official Codex token usage, including yesterday's usage and the account lifetime total.
+- Shows today's local Codex token usage and the official account lifetime total.
 - Refreshes every 60 seconds and preserves the last valid data when a refresh fails.
 - Refreshes immediately when the Codex icon is tapped. The refresh badge spins, then briefly shows a cyan checkmark on success or a red exclamation mark on failure or timeout.
 - Reconnects automatically when the app-server connection fails or exits, while showing connection status and the last update time.
@@ -22,7 +22,7 @@ Maintainer: [JokerNg](https://github.com/JokerNg)
 - Uses a dark zero level and five fixed heatmap levels: 1–25M, 25–50M, 50–75M, 75–100M, and over 100M tokens.
 - Skips unavailable pages. It can remember the last page, pin a page, or rotate automatically every 10 seconds.
 - Calculates today's and yesterday's local token usage and estimated API cost, including cached-input percentage. Local data refreshes every minute, on manual refresh, after wake, and across date changes.
-- Uses a dedicated Pro layout with aligned weekly quota, reset time, yesterday usage, and lifetime usage.
+- Uses a dedicated Pro layout with aligned weekly quota, reset time, today's local usage, and lifetime usage.
 - Supports System, Chinese, and English UI languages with immediate persistent switching.
 - Starts and exits automatically with ChatGPT or Codex.
 - Can hide either the Touch Bar display or the menu bar icon.
@@ -69,7 +69,7 @@ It includes:
 - Codex icon.
 - Continuous bars for the 5-hour and weekly limits.
 - Remaining percentages and reset times.
-- Yesterday's token usage and account lifetime token usage.
+- Today's local token usage and account lifetime token usage.
 - Reset cards, a 26-week token heatmap, and today's estimated cost and tokens in a switchable right-side area.
 
 Tap the Codex icon to refresh immediately. The badge spins during refresh and briefly shows the result afterward. Dots in the lower-right corner indicate available pages. The cost page shows today's estimated cost and tokens; per-model estimates, previous-day comparison, and cached-input percentage are available from the menu.
