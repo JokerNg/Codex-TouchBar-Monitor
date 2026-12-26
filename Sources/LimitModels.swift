@@ -63,6 +63,11 @@ struct LimitMeter: Equatable {
         self.resetDate = Self.date(fromEpoch: window.resetsAt)
     }
 
+    init(remainingFraction: Double, resetDate: Date?) {
+        self.remainingPercent = max(0, min(100, remainingFraction * 100))
+        self.resetDate = resetDate
+    }
+
     private static func date(fromEpoch value: Double?) -> Date? {
         guard let value else {
             return nil

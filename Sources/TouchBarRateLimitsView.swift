@@ -37,6 +37,7 @@ final class TouchBarRateLimitsView: NSView {
     private let weeklyRow = TouchBarLimitRow(title: L10n.weeklyLimit)
     private let proRow = ProLimitRow()
     private let rows = NSStackView()
+    private let verticalDivider = NSView()
     private let contentStack = NSStackView()
     private let heatmapView = UsageHeatmapView()
     private let localCostView = LocalUsageCostView()
@@ -77,8 +78,6 @@ final class TouchBarRateLimitsView: NSView {
         let todayText = L10n.todayLocalTokensText(todayTokens)
 
         let proOnly = state.fiveHour == nil && state.weekly != nil
-        contentStack.setCustomSpacing(proOnly ? 8 : 2, after: codexIconButton)
-        contentStack.setCustomSpacing(proOnly ? 2 : 8, after: rows)
         proRow.isHidden = !proOnly
         if proOnly, let weekly = state.weekly {
             fiveHourRow.isHidden = true
@@ -163,10 +162,10 @@ final class TouchBarRateLimitsView: NSView {
             ? .systemRed
             : NSColor(calibratedRed: 0.16, green: 0.86, blue: 1.0, alpha: 1.0)
         resetCreditIconView.contentTintColor = color
-        resetCreditCountLabel.textColor = color
+        resetCreditCountLabel.textColor = resetCredits.isExpiringSoon ? .systemRed : GooglePalette.primaryText
         resetCreditExpirationLabel.textColor = resetCredits.isExpiringSoon
             ? NSColor.systemRed.withAlphaComponent(0.92)
-            : NSColor(calibratedRed: 0.65, green: 0.80, blue: 0.9, alpha: 0.82)
+            : GooglePalette.secondaryText
     }
 
     private func configure() {
@@ -210,12 +209,12 @@ final class TouchBarRateLimitsView: NSView {
         resetCreditIconView.imageScaling = .scaleProportionallyUpOrDown
         resetCreditIconView.translatesAutoresizingMaskIntoConstraints = false
 
-        resetCreditCountLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
-        resetCreditCountLabel.textColor = NSColor(calibratedRed: 0.16, green: 0.86, blue: 1.0, alpha: 1.0)
+        resetCreditCountLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+        resetCreditCountLabel.textColor = GooglePalette.primaryText
         resetCreditCountLabel.lineBreakMode = .byClipping
 
-        resetCreditExpirationLabel.font = .monospacedDigitSystemFont(ofSize: 10, weight: .regular)
-        resetCreditExpirationLabel.textColor = NSColor(calibratedRed: 0.65, green: 0.80, blue: 0.9, alpha: 0.82)
+        resetCreditExpirationLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        resetCreditExpirationLabel.textColor = GooglePalette.secondaryText
         resetCreditExpirationLabel.lineBreakMode = .byClipping
 
         resetCreditDetails.setViews([resetCreditCountLabel, resetCreditExpirationLabel], in: .leading)
@@ -242,10 +241,16 @@ final class TouchBarRateLimitsView: NSView {
         contentStack.orientation = .horizontal
         contentStack.alignment = .centerY
         contentStack.spacing = 6
-        contentStack.setCustomSpacing(2, after: codexIconButton)
+        contentStack.setCustomSpacing(6, after: codexIconButton)
         contentStack.setCustomSpacing(8, after: rows)
 
         addSubview(contentStack)
+
+        verticalDivider.translatesAutoresizingMaskIntoConstraints = false
+        verticalDivider.wantsLayer = true
+        verticalDivider.layer?.backgroundColor = NSColor(calibratedRed: 0.16, green: 0.86, blue: 1.0, alpha: 0.66).cgColor
+        verticalDivider.layer?.cornerRadius = 0.5
+        addSubview(verticalDivider)
 
         heatmapView.translatesAutoresizingMaskIntoConstraints = false
         heatmapView.isHidden = true
@@ -289,9 +294,13 @@ final class TouchBarRateLimitsView: NSView {
             refreshBadgeView.heightAnchor.constraint(equalToConstant: 10),
             refreshBadgeView.trailingAnchor.constraint(equalTo: codexIconButton.trailingAnchor),
             refreshBadgeView.bottomAnchor.constraint(equalTo: codexIconButton.bottomAnchor, constant: -1),
-            fiveHourRow.widthAnchor.constraint(equalToConstant: 450),
-            weeklyRow.widthAnchor.constraint(equalToConstant: 450),
-            proRow.widthAnchor.constraint(equalToConstant: 450),
+            fiveHourRow.widthAnchor.constraint(equalToConstant: 446),
+            weeklyRow.widthAnchor.constraint(equalToConstant: 446),
+            proRow.widthAnchor.constraint(equalToConstant: 446),
+            verticalDivider.leadingAnchor.constraint(equalTo: rows.leadingAnchor, constant: 348),
+            verticalDivider.widthAnchor.constraint(equalToConstant: 1),
+            verticalDivider.heightAnchor.constraint(equalToConstant: 24),
+            verticalDivider.centerYAnchor.constraint(equalTo: rows.centerYAnchor),
             resetCreditCard.widthAnchor.constraint(equalToConstant: 112),
             resetCreditCard.heightAnchor.constraint(equalToConstant: 30),
             resetCreditIconView.widthAnchor.constraint(equalToConstant: 14),
@@ -446,7 +455,6 @@ private final class TouchBarLimitRow: NSView {
     private let batteryBar = SegmentedBatteryBar()
     private let remainingLabel = NSTextField(labelWithString: L10n.remaining("--"))
     private let resetLabel = NSTextField(labelWithString: "--")
-    private let separatorLabel = NSTextField(labelWithString: "|")
     private let usageLabel = NSTextField(labelWithString: "--")
 
     init(title: String) {
@@ -487,36 +495,29 @@ private final class TouchBarLimitRow: NSView {
         translatesAutoresizingMaskIntoConstraints = false
 
         titleLabel.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .bold)
-        titleLabel.textColor = NSColor(calibratedRed: 0.78, green: 0.92, blue: 1.0, alpha: 1.0)
+        titleLabel.textColor = GooglePalette.secondaryText
         titleLabel.alignment = .right
+        titleLabel.lineBreakMode = .byClipping
 
         remainingLabel.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)
-        remainingLabel.textColor = NSColor(calibratedWhite: 0.96, alpha: 1.0)
+        remainingLabel.textColor = GooglePalette.primaryText
         remainingLabel.lineBreakMode = .byTruncatingTail
 
         resetLabel.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)
-        resetLabel.textColor = NSColor(calibratedRed: 0.74, green: 0.86, blue: 0.94, alpha: 0.92)
+        resetLabel.textColor = GooglePalette.secondaryText
         resetLabel.lineBreakMode = .byTruncatingTail
 
-        separatorLabel.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)
-        separatorLabel.textColor = NSColor(calibratedRed: 0.16, green: 0.86, blue: 1.0, alpha: 0.66)
-        separatorLabel.alignment = .center
-
-        usageLabel.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)
-        usageLabel.textColor = NSColor(calibratedRed: 0.65, green: 0.80, blue: 0.9, alpha: 0.82)
+        usageLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+        usageLabel.textColor = GooglePalette.secondaryText
         usageLabel.lineBreakMode = .byTruncatingTail
 
-        let statusContainer = NSView()
-        statusContainer.translatesAutoresizingMaskIntoConstraints = false
         batteryBar.translatesAutoresizingMaskIntoConstraints = false
-        statusContainer.addSubview(batteryBar)
 
         let row = NSStackView(views: [
             titleLabel,
-            statusContainer,
+            batteryBar,
             remainingLabel,
             resetLabel,
-            separatorLabel,
             usageLabel
         ])
         row.translatesAutoresizingMaskIntoConstraints = false
@@ -526,26 +527,20 @@ private final class TouchBarLimitRow: NSView {
         row.spacing = 8
         row.setCustomSpacing(4, after: titleLabel)
         row.setCustomSpacing(0, after: remainingLabel)
-        row.setCustomSpacing(4, after: resetLabel)
-        row.setCustomSpacing(4, after: separatorLabel)
+        row.setCustomSpacing(15, after: resetLabel)
 
         addSubview(row)
 
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: 15),
             titleLabel.widthAnchor.constraint(equalToConstant: 44),
-            statusContainer.widthAnchor.constraint(equalToConstant: 126),
-            statusContainer.heightAnchor.constraint(equalToConstant: 12),
-            batteryBar.widthAnchor.constraint(equalToConstant: 126),
+            batteryBar.widthAnchor.constraint(equalToConstant: 120),
             batteryBar.heightAnchor.constraint(equalToConstant: 12),
-            batteryBar.leadingAnchor.constraint(equalTo: statusContainer.leadingAnchor),
-            batteryBar.topAnchor.constraint(equalTo: statusContainer.topAnchor),
             remainingLabel.widthAnchor.constraint(equalToConstant: 66),
             resetLabel.widthAnchor.constraint(equalToConstant: 100),
-            separatorLabel.widthAnchor.constraint(equalToConstant: 7),
-            usageLabel.widthAnchor.constraint(equalToConstant: 78),
+            usageLabel.widthAnchor.constraint(equalToConstant: 89),
             row.leadingAnchor.constraint(equalTo: leadingAnchor),
-            row.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor),
             row.topAnchor.constraint(equalTo: topAnchor),
             row.bottomAnchor.constraint(equalTo: bottomAnchor)
         ])
@@ -560,8 +555,6 @@ private final class ProLimitRow: NSView {
     private let resetLabel = NSTextField(labelWithString: "--")
     private let batteryBar = SegmentedBatteryBar()
     private let todayLabel = NSTextField(labelWithString: "--")
-    private let todaySeparatorLabel = NSTextField(labelWithString: "|")
-    private let separatorLabel = NSTextField(labelWithString: "|")
     private let cumulativeLabel = NSTextField(labelWithString: "--")
 
     override init(frame frameRect: NSRect) {
@@ -602,15 +595,15 @@ private final class ProLimitRow: NSView {
         badgeContainer.addSubview(badgeLabel)
 
         titleLabel.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .bold)
-        titleLabel.textColor = NSColor(calibratedRed: 0.78, green: 0.92, blue: 1.0, alpha: 1.0)
+        titleLabel.textColor = GooglePalette.secondaryText
 
         remainingLabel.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)
-        remainingLabel.textColor = NSColor(calibratedWhite: 0.96, alpha: 1.0)
+        remainingLabel.textColor = GooglePalette.primaryText
         remainingLabel.alignment = .right
         remainingLabel.lineBreakMode = .byTruncatingTail
 
         resetLabel.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)
-        resetLabel.textColor = NSColor(calibratedRed: 0.74, green: 0.86, blue: 0.94, alpha: 0.92)
+        resetLabel.textColor = GooglePalette.secondaryText
         resetLabel.alignment = .right
         resetLabel.lineBreakMode = .byTruncatingTail
 
@@ -618,19 +611,14 @@ private final class ProLimitRow: NSView {
         batteryBar.isDimmed = true
 
         for label in [todayLabel, cumulativeLabel] {
-            label.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)
-            label.textColor = NSColor(calibratedRed: 0.65, green: 0.80, blue: 0.9, alpha: 0.82)
+            label.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+            label.textColor = GooglePalette.secondaryText
             label.lineBreakMode = .byTruncatingTail
-        }
-        for separator in [todaySeparatorLabel, separatorLabel] {
-            separator.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)
-            separator.textColor = NSColor(calibratedRed: 0.16, green: 0.86, blue: 1.0, alpha: 0.66)
-            separator.alignment = .center
         }
 
         let header = NSView()
         let details = NSView()
-        for subview in [badgeContainer, titleLabel, remainingLabel, resetLabel, batteryBar, todayLabel, todaySeparatorLabel, separatorLabel, cumulativeLabel] {
+        for subview in [badgeContainer, titleLabel, remainingLabel, resetLabel, batteryBar, todayLabel, cumulativeLabel] {
             subview.translatesAutoresizingMaskIntoConstraints = false
         }
         header.translatesAutoresizingMaskIntoConstraints = false
@@ -639,10 +627,8 @@ private final class ProLimitRow: NSView {
         header.addSubview(titleLabel)
         header.addSubview(remainingLabel)
         header.addSubview(resetLabel)
-        header.addSubview(todaySeparatorLabel)
         header.addSubview(todayLabel)
         details.addSubview(batteryBar)
-        details.addSubview(separatorLabel)
         details.addSubview(cumulativeLabel)
 
         let content = NSStackView(views: [header, details])
@@ -655,7 +641,7 @@ private final class ProLimitRow: NSView {
 
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: 30),
-            header.widthAnchor.constraint(equalToConstant: 450),
+            header.widthAnchor.constraint(equalToConstant: 446),
             header.heightAnchor.constraint(equalToConstant: 14),
             badgeContainer.leadingAnchor.constraint(equalTo: header.leadingAnchor),
             badgeContainer.widthAnchor.constraint(equalToConstant: 32),
@@ -669,28 +655,22 @@ private final class ProLimitRow: NSView {
             titleLabel.widthAnchor.constraint(equalToConstant: 52),
             titleLabel.centerYAnchor.constraint(equalTo: header.centerYAnchor),
             remainingLabel.widthAnchor.constraint(equalToConstant: 70),
-            remainingLabel.trailingAnchor.constraint(equalTo: header.leadingAnchor, constant: 246),
+            remainingLabel.trailingAnchor.constraint(equalTo: header.leadingAnchor, constant: 236),
             remainingLabel.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-            resetLabel.widthAnchor.constraint(equalToConstant: 108),
-            resetLabel.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 248),
+            resetLabel.widthAnchor.constraint(equalToConstant: 104),
+            resetLabel.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 238),
             resetLabel.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-            details.widthAnchor.constraint(equalToConstant: 450),
+            details.widthAnchor.constraint(equalToConstant: 446),
             details.heightAnchor.constraint(equalToConstant: 15),
             batteryBar.leadingAnchor.constraint(equalTo: details.leadingAnchor),
-            batteryBar.widthAnchor.constraint(equalToConstant: 356),
+            batteryBar.widthAnchor.constraint(equalToConstant: 342),
             batteryBar.heightAnchor.constraint(equalToConstant: 12),
             batteryBar.centerYAnchor.constraint(equalTo: details.centerYAnchor),
-            todaySeparatorLabel.widthAnchor.constraint(equalToConstant: 7),
-            todaySeparatorLabel.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 360),
-            todaySeparatorLabel.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-            todayLabel.widthAnchor.constraint(equalToConstant: 79),
-            todayLabel.leadingAnchor.constraint(equalTo: todaySeparatorLabel.trailingAnchor, constant: 4),
+            todayLabel.widthAnchor.constraint(equalToConstant: 89),
+            todayLabel.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 357),
             todayLabel.centerYAnchor.constraint(equalTo: header.centerYAnchor),
-            separatorLabel.widthAnchor.constraint(equalToConstant: 7),
-            separatorLabel.leadingAnchor.constraint(equalTo: details.leadingAnchor, constant: 360),
-            separatorLabel.centerYAnchor.constraint(equalTo: details.centerYAnchor),
-            cumulativeLabel.widthAnchor.constraint(equalToConstant: 79),
-            cumulativeLabel.leadingAnchor.constraint(equalTo: separatorLabel.trailingAnchor, constant: 4),
+            cumulativeLabel.widthAnchor.constraint(equalToConstant: 89),
+            cumulativeLabel.leadingAnchor.constraint(equalTo: details.leadingAnchor, constant: 357),
             cumulativeLabel.centerYAnchor.constraint(equalTo: details.centerYAnchor),
             content.leadingAnchor.constraint(equalTo: leadingAnchor),
             content.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -829,11 +809,11 @@ private final class LocalUsageCostView: NSView {
     }
 
     private func configure() {
-        titleLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
+        titleLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
         titleLabel.lineBreakMode = .byTruncatingTail
-        titleLabel.textColor = NSColor(calibratedRed: 0.78, green: 0.92, blue: 1.0, alpha: 1.0)
-        detailLabel.font = .monospacedDigitSystemFont(ofSize: 10, weight: .regular)
-        detailLabel.textColor = NSColor(calibratedRed: 0.16, green: 0.86, blue: 1.0, alpha: 1.0)
+        titleLabel.textColor = GooglePalette.primaryText
+        detailLabel.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
+        detailLabel.textColor = GooglePalette.secondaryText
         detailLabel.lineBreakMode = .byTruncatingTail
 
         let stack = NSStackView(views: [titleLabel, detailLabel])

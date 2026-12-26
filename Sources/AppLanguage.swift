@@ -44,6 +44,8 @@ enum L10n {
     static var language: String { isEnglish ? "Language" : "语言" }
     static var fiveHour: String { isEnglish ? "5 hours" : "5 小时" }
     static var weeklyLimit: String { isEnglish ? "Weekly" : "周限额" }
+    static var fiveHourShort: String { "5h" }
+    static var weeklyShort: String { isEnglish ? "Wk" : "周" }
     static var appName: String { "CodexTouchBarMonitor" }
     static var hideTouchBar: String { isEnglish ? "Hide Touch Bar" : "隐藏 Touch Bar" }
     static var showTouchBar: String { isEnglish ? "Show Touch Bar" : "显示 Touch Bar" }
@@ -69,6 +71,30 @@ enum L10n {
     static var defaultTouchBarPage: String { isEnglish ? "Default Touch Bar page" : "Touch Bar 默认页面" }
     static var rememberPage: String { isEnglish ? "Remember last page" : "记住上次页面" }
     static var autoRotatePages: String { isEnglish ? "Auto-rotate (10 seconds)" : "自动轮播（10 秒）" }
+    static var activeTouchBarSource: String { isEnglish ? "Touch Bar Display" : "Touch Bar 显示" }
+    static var antigravityQuota: String { isEnglish ? "Antigravity Quota" : "Antigravity 配额" }
+    static var refreshAntigravityAccessibility: String { isEnglish ? "Refresh Antigravity usage" : "立即刷新 Antigravity 用量" }
+    static var loading: String { isEnglish ? "Loading…" : "获取中…" }
+    static var fetchFailed: String { isEnglish ? "Fetch failed" : "获取失败" }
+    static var noQuotaData: String { isEnglish ? "No quota data yet" : "暂无配额数据" }
+    static var resetPrefix: String { isEnglish ? "Resets" : "重置" }
+
+    static func antigravityStatus(_ state: AntigravityConnectionState, hasData: Bool) -> String {
+        let value: String
+        switch state {
+        case .idle:
+            value = isEnglish ? "Idle" : "未获取"
+        case .loading:
+            value = isEnglish ? "Loading…" : "获取中…"
+        case .connected:
+            value = isEnglish ? "Connected" : "已连接"
+        case .failed:
+            value = isEnglish
+                ? (hasData ? "Fetch failed (keeping old data)" : "Fetch failed")
+                : (hasData ? "获取失败（保留旧数据）" : "获取失败")
+        }
+        return isEnglish ? "Status: \(value)" : "状态：\(value)"
+    }
 
     static func localAmount(_ usage: LocalModelUsage, complete: Bool, decimals: Int = 4) -> String {
         guard complete, let cost = usage.cost else { return "$--" }

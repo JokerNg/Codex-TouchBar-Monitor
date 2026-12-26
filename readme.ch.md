@@ -24,7 +24,9 @@ CodexTouchBarMonitor 是一款原生 macOS 工具，把 OpenAI Codex 的额度�
 - 统计今天和昨天的本地 Token 用量及 API 费用估算，并显示缓存输入占比；每分钟、手动刷新、唤醒和跨日时更新本地数据。
 - Pro 账户使用专属布局，对齐显示周额度、重置时间、今日本机用量和累计用量。
 - 支持跟随系统、简体中文和 English 界面，切换后立即生效并持久保存。
-- 随 ChatGPT 或 Codex 自动启动和退出。
+- 安装 `agy` CLI 后，可在同一个 Touch Bar 容器内根据前台应用自动在 Codex 与 Google Antigravity 之间切换；Antigravity 视图主区使用 Gemini 蓝紫渐变进度条，副区展示 Claude 余量与重置时间，并与 Codex 视图统一对齐布局、字号与文字配色。
+- Antigravity 可见时每 120 秒轮询配额（隐藏时自动暂停），菜单栏支持手动切换显示源及查看完整模型分组明细。
+- 可随 ChatGPT 或 Codex 自动启动；它们退出后仍继续监控。
 - 可分别隐藏 Touch Bar 显示和菜单栏图标。
 
 ## 数据来源
@@ -48,6 +50,8 @@ account/usage/read
 /Applications/Codex.app/Contents/Resources/codex
 /Applications/GPT.app/Contents/Resources/codex
 ```
+
+当本机安装 `agy` CLI 时，Antigravity 配额通过 `agy usage --json` 读取，不保存任何账号凭据。应用依次检查 `PATH`、`~/.local/bin/agy`、`/opt/homebrew/bin/agy` 和 `/usr/local/bin/agy`。
 
 ## 来源与致谢
 
@@ -101,7 +105,7 @@ scripts/build-app.sh
 open build/CodexTouchBarMonitor.app
 ```
 
-构建完成后会生成 `build/CodexTouchBarMonitor.app`。首次手动打开后，应用默认安装用户级 LaunchAgent，之后会随 ChatGPT 或 Codex 自动启动和退出；也可以从菜单关闭自动启动。
+构建完成后会生成 `build/CodexTouchBarMonitor.app`。首次手动打开后，应用默认安装用户级 LaunchAgent，之后可随 ChatGPT 或 Codex 自动启动。可从菜单关闭自动启动；如需停止监控，请从监控工具自己的菜单退出。
 
 构建 DMG：
 

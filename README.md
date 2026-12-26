@@ -24,7 +24,9 @@ Maintainer: [JokerNg](https://github.com/JokerNg)
 - Calculates today's and yesterday's local token usage and estimated API cost, including cached-input percentage. Local data refreshes every minute, on manual refresh, after wake, and across date changes.
 - Uses a dedicated Pro layout with aligned weekly quota, reset time, today's local usage, and lifetime usage.
 - Supports System, Chinese, and English UI languages with immediate persistent switching.
-- Starts and exits automatically with ChatGPT or Codex.
+- Automatically switches a single Touch Bar container between Codex and Google Antigravity based on the frontmost app when the `agy` CLI is installed, displaying a Gemini blue-purple gradient primary area alongside a Claude secondary area with aligned layout and typography.
+- Polls Antigravity quota every 120 seconds while visible (pausing when hidden), and provides manual source switching and full model-group details in the menu bar.
+- Can start automatically with ChatGPT or Codex and keeps monitoring after they quit.
 - Can hide either the Touch Bar display or the menu bar icon.
 
 ## Data Sources
@@ -48,6 +50,8 @@ The app first checks its `PATH` for an executable `codex`, then checks these app
 /Applications/Codex.app/Contents/Resources/codex
 /Applications/GPT.app/Contents/Resources/codex
 ```
+
+When the `agy` CLI is installed, Antigravity quota is read via `agy usage --json` without storing credentials. The app checks `PATH`, `~/.local/bin/agy`, `/opt/homebrew/bin/agy`, and `/usr/local/bin/agy`.
 
 ## Credits
 
@@ -101,7 +105,7 @@ scripts/build-app.sh
 open build/CodexTouchBarMonitor.app
 ```
 
-The app is generated at `build/CodexTouchBarMonitor.app`. After the first manual launch, it installs a user LaunchAgent by default and follows ChatGPT or Codex startup and exit. This behavior can be disabled from the menu.
+The app is generated at `build/CodexTouchBarMonitor.app`. After the first manual launch, it installs a user LaunchAgent by default to start with ChatGPT or Codex. You can disable automatic startup from the menu. To stop the monitor, quit it from its own menu.
 
 Build a DMG:
 

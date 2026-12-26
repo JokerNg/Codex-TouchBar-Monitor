@@ -1,7 +1,7 @@
 import AppKit
 import Sparkle
 
-final class AppDelegate: NSObject, NSApplicationDelegate, RateLimitStoreDelegate, NSMenuDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, RateLimitStoreDelegate, AntigravityUsageStoreDelegate, NSMenuDelegate {
     private let updaterController = SPUStandardUpdaterController(
         startingUpdater: true,
         updaterDelegate: nil,
@@ -9,14 +9,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, RateLimitStoreDelegate
     )
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let store = RateLimitStore()
+    private let antigravityStore = AntigravityUsageStore()
     private let localUsage = LocalUsageCost()
     private let usageMenu = NSMenu()
     private var usageMenuItem: NSMenuItem?
     private var usageSnapshot: LocalUsageSnapshot?
     private var usageTimer: Timer?
     private let defaultPageMenuItem = NSMenuItem()
+    private let displaySourceMenuItem = NSMenuItem()
+    private let antigravityQuotaMenu = NSMenu()
+    private let antigravityQuotaMenuItem = NSMenuItem()
     private var usageWarning: String?
-    private let lifecycleMonitor = CodexLifecycleMonitor()
     private var touchBarVisibilityMenuItem: NSMenuItem?
     private var connectionStatusMenuItem: NSMenuItem?
     private var lastUpdatedMenuItem: NSMenuItem?
@@ -31,6 +34,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, RateLimitStoreDelegate
     private var languageSubmenuItems: [AppLanguage: NSMenuItem] = [:]
     private let touchBarController = TouchBarController()
     private var latestState = RateLimitDisplayState.initial
+    private var latestAntigravityState = AntigravityDisplayState.initial
+    private var activeProvider: TouchBarProvider = .codex
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
@@ -38,12 +43,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, RateLimitStoreDelegate
         CodexAutoLauncher.clearManualQuitLock()
 
         store.delegate = self
+        antigravityStore.delegate = self
         touchBarController.onRefresh = { [weak self] in
             self?.store.refreshManually()
             self?.refreshLocalUsage(force: true)
         }
+        touchBarController.onAntigravityRefresh = { [weak self] in
+            self?.antigravityStore.refreshManually()
+        }
         store.onManualRefreshResult = { [weak self] success in
             self?.touchBarController.showRefreshResult(success)
+        }
+        antigravityStore.onManualRefreshResult = { [weak self] success in
+            self?.touchBarController.showAntigravityRefreshResult(success)
         }
         configureStatusItem()
         refreshLocalUsage()
@@ -54,12 +66,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, RateLimitStoreDelegate
         RunLoop.main.add(timer, forMode: .common)
         NotificationCenter.default.addObserver(self, selector: #selector(refreshUsageAfterClockChange), name: .NSCalendarDayChanged, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(refreshUsageAfterClockChange), name: NSWorkspace.didWakeNotification, object: nil)
-        configureLifecycleMonitor()
-        lifecycleMonitor.start()
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(handleActivatedApplication(_:)), name: NSWorkspace.didActivateApplicationNotification, object: nil)
 
-        if lifecycleMonitor.codexIsRunningNow() {
-            codexDidStart()
+        if let frontmost = NSWorkspace.shared.frontmostApplication,
+           Self.isAntigravityApplication(frontmost),
+           AntigravityUsageClient.isAvailable {
+            activeProvider = .antigravity
+        } else {
+            activeProvider = .codex
         }
+        touchBarController.setActiveProvider(activeProvider)
+
+        store.start()
+        _ = touchBarController.showSystemTouchBar()
+        syncAntigravityPolling()
+        updateDisplaySourceMenu()
+        updateAntigravityQuotaMenu()
+        updateTouchBarMenuTitle()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -67,8 +90,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, RateLimitStoreDelegate
         NotificationCenter.default.removeObserver(self)
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         touchBarController.hideSystemTouchBar()
-        lifecycleMonitor.stop()
         store.stop()
+        antigravityStore.stop()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -80,6 +103,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, RateLimitStoreDelegate
         latestState = state
         touchBarController.update(with: state)
         updateRateLimitStatusMenu(with: state)
+    }
+
+    func antigravityUsageStore(_ store: AntigravityUsageStore, didUpdate state: AntigravityDisplayState) {
+        latestAntigravityState = state
+        touchBarController.updateAntigravity(with: state)
+        updateAntigravityMenuVisibility()
+        updateAntigravityQuotaMenu()
     }
 
     private func configureStatusItem() {
@@ -119,6 +149,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, RateLimitStoreDelegate
 
         menu.addItem(defaultPageMenuItem)
         updateDefaultPageMenu()
+
+        menu.addItem(displaySourceMenuItem)
+        updateDisplaySourceMenu()
+
+        antigravityQuotaMenuItem.submenu = antigravityQuotaMenu
+        menu.addItem(antigravityQuotaMenuItem)
+        updateAntigravityQuotaMenu()
+        updateAntigravityMenuVisibility()
 
         menu.addItem(.separator())
 
@@ -221,6 +259,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, RateLimitStoreDelegate
     func menuWillOpen(_ menu: NSMenu) {
         refreshLocalUsage()
         updateUpdaterMenuState()
+        updateAntigravityMenuVisibility()
+        updateDisplaySourceMenu()
+        updateAntigravityQuotaMenu()
     }
 
     private func refreshLocalUsage(force: Bool = false) {
@@ -240,6 +281,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, RateLimitStoreDelegate
 
     @objc private func refreshUsageAfterClockChange(_ notification: Notification) {
         refreshLocalUsage(force: true)
+        if touchBarController.isTouchBarVisible && activeProvider == .antigravity {
+            antigravityStore.refresh(force: true)
+        }
     }
 
     private func updateDefaultPageMenu() {
@@ -293,25 +337,142 @@ final class AppDelegate: NSObject, NSApplicationDelegate, RateLimitStoreDelegate
         if let usageWarning { add(usageWarning) }
     }
 
-    private func configureLifecycleMonitor() {
-        lifecycleMonitor.onCodexStarted = { [weak self] in
-            self?.codexDidStart()
+    private func syncAntigravityPolling() {
+        antigravityStore.setPollingActive(touchBarController.isTouchBarVisible && activeProvider == .antigravity)
+    }
+
+    private func switchProvider(to provider: TouchBarProvider) {
+        activeProvider = provider
+        touchBarController.setActiveProvider(provider)
+        syncAntigravityPolling()
+        updateDisplaySourceMenu()
+    }
+
+    private func updateAntigravityMenuVisibility() {
+        let show = AntigravityUsageClient.isAvailable || latestAntigravityState.lastUpdated != nil
+        displaySourceMenuItem.isHidden = !show
+        antigravityQuotaMenuItem.isHidden = !show
+    }
+
+    private func updateDisplaySourceMenu() {
+        displaySourceMenuItem.title = L10n.activeTouchBarSource
+        let menu = NSMenu()
+        for (provider, title) in [(TouchBarProvider.codex, "Codex"), (TouchBarProvider.antigravity, "Antigravity")] {
+            let item = NSMenuItem(title: title, action: #selector(changeDisplaySource(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = provider.rawValue
+            item.state = provider == activeProvider ? .on : .off
+            menu.addItem(item)
         }
-        lifecycleMonitor.onCodexStopped = { [weak self] in
-            self?.codexDidStop()
+        displaySourceMenuItem.submenu = menu
+    }
+
+    @objc private func changeDisplaySource(_ sender: NSMenuItem) {
+        guard let rawValue = sender.representedObject as? String,
+              let provider = TouchBarProvider(rawValue: rawValue) else {
+            return
+        }
+        switchProvider(to: provider)
+    }
+
+    private func updateAntigravityQuotaMenu() {
+        antigravityQuotaMenuItem.title = L10n.antigravityQuota
+        antigravityQuotaMenu.removeAllItems()
+
+        func addDisabled(_ title: String, toolTip: String? = nil) {
+            let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            item.isEnabled = false
+            item.toolTip = toolTip
+            antigravityQuotaMenu.addItem(item)
+        }
+
+        let state = latestAntigravityState
+        addDisabled(
+            L10n.antigravityStatus(state.connectionState, hasData: state.lastUpdated != nil),
+            toolTip: state.lastError
+        )
+        addDisabled(L10n.updated(state.lastUpdated))
+        antigravityQuotaMenu.addItem(.separator())
+
+        if state.groups.isEmpty {
+            addDisabled(state.summaryText ?? L10n.noQuotaData)
+            if let error = state.lastError {
+                antigravityQuotaMenu.addItem(.separator())
+                addDisabled(error)
+            }
+            return
+        }
+
+        for (index, group) in state.groups.enumerated() {
+            if index > 0 {
+                antigravityQuotaMenu.addItem(.separator())
+            }
+            addDisabled(group.name, toolTip: group.description)
+            if let desc = group.description, !desc.isEmpty {
+                addDisabled("  \(desc)")
+            }
+            if let fiveHour = group.fiveHour {
+                let desc = group.buckets.first(where: { $0.window.lowercased().contains("5h") })?.description
+                addDisabled("  \(L10n.fiveHour): \(L10n.remaining(fiveHour.remainingText)) · \(L10n.resetPrefix) \(fiveHour.resetText)", toolTip: desc)
+            }
+            if let weekly = group.weekly {
+                let desc = group.buckets.first(where: { $0.window.lowercased().contains("week") })?.description
+                addDisabled("  \(L10n.weeklyLimit): \(L10n.remaining(weekly.remainingText)) · \(L10n.resetPrefix) \(weekly.resetText)", toolTip: desc)
+            }
+        }
+
+        if let error = state.lastError {
+            antigravityQuotaMenu.addItem(.separator())
+            addDisabled(error)
         }
     }
 
-    private func codexDidStart() {
-        store.start()
-        _ = touchBarController.showSystemTouchBar()
-        updateTouchBarMenuTitle()
+    @objc private func handleActivatedApplication(_ notification: Notification) {
+        guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else {
+            return
+        }
+        if Self.isAntigravityApplication(app), AntigravityUsageClient.isAvailable {
+            if activeProvider != .antigravity {
+                switchProvider(to: .antigravity)
+            }
+        } else if Self.isCodexHostApplication(app) {
+            if activeProvider != .codex {
+                switchProvider(to: .codex)
+            }
+        }
     }
 
-    private func codexDidStop() {
-        touchBarController.hideSystemTouchBar()
-        store.stop()
-        NSApp.terminate(nil)
+    private static func isAntigravityApplication(_ app: NSRunningApplication) -> Bool {
+        if let bundleId = app.bundleIdentifier {
+            if bundleId == Bundle.main.bundleIdentifier {
+                return false
+            }
+            if bundleId.lowercased() == "com.google.antigravity" {
+                return true
+            }
+        }
+        if let name = app.localizedName?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           name == "antigravity" {
+            return true
+        }
+        return false
+    }
+
+    private static func isCodexHostApplication(_ app: NSRunningApplication) -> Bool {
+        if let bundleId = app.bundleIdentifier {
+            if bundleId == Bundle.main.bundleIdentifier {
+                return false
+            }
+            let lower = bundleId.lowercased()
+            if lower == "com.openai.codex" || lower == "com.openai.chat" || lower == "com.openai.chatgpt" {
+                return true
+            }
+        }
+        if let name = app.localizedName?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           name == "codex" || name == "chatgpt" || name == "gpt" {
+            return true
+        }
+        return false
     }
 
     @objc private func toggleTouchBar(_ sender: AnyObject?) {
@@ -320,6 +481,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, RateLimitStoreDelegate
         } else {
             _ = touchBarController.showSystemTouchBar()
         }
+        syncAntigravityPolling()
         updateTouchBarMenuTitle()
     }
 
@@ -354,6 +516,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, RateLimitStoreDelegate
     private func updateMenuLanguage() {
         updateUsageMenu()
         updateDefaultPageMenu()
+        updateDisplaySourceMenu()
+        updateAntigravityQuotaMenu()
         languageMenuItem?.title = L10n.language
         refreshDataMenuItem?.title = L10n.refreshData
         reloadTouchBarMenuItem?.title = L10n.reloadTouchBar
@@ -383,15 +547,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, RateLimitStoreDelegate
     @objc private func refreshDataFromMenu(_ sender: AnyObject?) {
         store.refresh()
         refreshLocalUsage(force: true)
+        if AntigravityUsageClient.isAvailable {
+            antigravityStore.refresh(force: true)
+        }
     }
 
     @objc private func reloadTouchBarFromMenu(_ sender: AnyObject?) {
         touchBarController.hideSystemTouchBar()
+        syncAntigravityPolling()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
-            guard let self else {
-                return
-            }
+            guard let self else { return }
             _ = self.touchBarController.showSystemTouchBar()
+            self.syncAntigravityPolling()
             self.updateTouchBarMenuTitle()
         }
     }
@@ -423,8 +590,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, RateLimitStoreDelegate
 
     private func quitApp() {
         touchBarController.hideSystemTouchBar()
-        lifecycleMonitor.stop()
         store.stop()
+        antigravityStore.stop()
         NSApp.terminate(nil)
     }
 }
