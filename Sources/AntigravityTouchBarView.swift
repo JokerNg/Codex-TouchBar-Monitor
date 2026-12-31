@@ -1,5 +1,4 @@
 import AppKit
-import QuartzCore
 
 enum GooglePalette {
     static let barStart = NSColor(srgbRed: 0.357, green: 0.608, blue: 1.000, alpha: 1.0)         // #5B9BFF
@@ -35,9 +34,18 @@ enum GooglePalette {
 
 final class AntigravityTouchBarView: NSView {
     var onRefresh: (() -> Void)?
+    var onToggleResetDisplayMode: (() -> Void)?
 
     private let iconButton = NSButton()
-    private let refreshBadgeView = NSImageView()
+    private let refreshBadgeView = RefreshBadgeView(style: .init(
+        idleColor: GooglePalette.badgeBlue,
+        successColor: GooglePalette.green,
+        failureColor: GooglePalette.red,
+        refreshAccessibility: { L10n.refreshAntigravityAccessibility },
+        failureAccessibility: { L10n.fetchFailed }
+    ))
+    private let primaryResetToggleButton = NSButton()
+    private let secondaryResetToggleButton = NSButton()
 
     private let primaryContainer = NSView()
     private let fiveHourRow = AntigravityLimitRow(title: L10n.fiveHour)
@@ -52,9 +60,6 @@ final class AntigravityTouchBarView: NSView {
     private let summaryLabel = NSTextField(wrappingLabelWithString: "")
 
     private let bodyStack = NSStackView()
-    private var isConnectionFailed = false
-    private var isManualRefreshActive = false
-    private var badgeRestoreWorkItem: DispatchWorkItem?
 
     init() {
         super.init(frame: .zero)
@@ -66,15 +71,19 @@ final class AntigravityTouchBarView: NSView {
     }
 
     func update(with state: AntigravityDisplayState) {
-        isConnectionFailed = state.connectionState == .failed
-        if !isManualRefreshActive {
-            applyIdleRefreshBadge()
+        refreshBadgeView.setConnectionFailed(state.connectionState == .failed, on: iconButton)
+
+        for button in [primaryResetToggleButton, secondaryResetToggleButton] {
+            button.toolTip = L10n.toggleResetTimeMode
+            button.setAccessibilityLabel(L10n.toggleResetTimeMode)
         }
 
         if state.groups.isEmpty, let summary = state.summaryText {
             primaryContainer.isHidden = true
             dividerContainer.isHidden = true
             secondaryView.isHidden = true
+            primaryResetToggleButton.isHidden = true
+            secondaryResetToggleButton.isHidden = true
             summaryLabel.isHidden = false
             summaryLabel.stringValue = summary
             return
@@ -86,16 +95,19 @@ final class AntigravityTouchBarView: NSView {
         let primary = state.primaryGroup
         let secondary = state.secondaryGroup
         let hasSecondary = secondary != nil
+        let preferCountdown = ResetTimeDisplay.prefersCountdown
 
         dividerContainer.isHidden = !hasSecondary
         secondaryView.isHidden = !hasSecondary
         primaryWidthConstraint?.constant = hasSecondary ? 342 : 566
+        secondaryResetToggleButton.isHidden = secondary?.fiveHour == nil && secondary?.weekly == nil
 
         if let secondary {
-            secondaryView.update(group: secondary)
+            secondaryView.update(group: secondary, preferCountdown: preferCountdown)
         }
 
         guard let primary else {
+            primaryResetToggleButton.isHidden = true
             singleLimitRow.isHidden = true
             fiveHourRow.isHidden = false
             weeklyRow.isHidden = false
@@ -106,66 +118,44 @@ final class AntigravityTouchBarView: NSView {
         }
 
         let weeklyOnly = primary.fiveHour == nil && primary.weekly != nil
+        primaryResetToggleButton.isHidden = primary.fiveHour == nil && primary.weekly == nil
         singleLimitRow.isHidden = !weeklyOnly
         if weeklyOnly, let weekly = primary.weekly {
             fiveHourRow.isHidden = true
             weeklyRow.isHidden = true
-            singleLimitRow.update(title: L10n.weeklyLimit, meter: weekly)
+            singleLimitRow.update(title: L10n.weeklyLimit, meter: weekly, preferCountdown: preferCountdown)
             return
         }
 
         if let fiveHour = primary.fiveHour {
             fiveHourRow.isHidden = false
-            fiveHourRow.updateLimit(title: L10n.fiveHour, meter: fiveHour)
+            fiveHourRow.updateLimit(
+                title: L10n.fiveHour,
+                meter: fiveHour,
+                preferCountdown: preferCountdown
+            )
         } else {
             fiveHourRow.isHidden = true
         }
 
         if let weekly = primary.weekly {
             weeklyRow.isHidden = false
-            weeklyRow.updateLimit(title: L10n.weeklyLimit, meter: weekly)
+            weeklyRow.updateLimit(
+                title: L10n.weeklyLimit,
+                meter: weekly,
+                preferCountdown: preferCountdown
+            )
         } else {
             weeklyRow.isHidden = true
         }
     }
 
-    func showRefreshResult(_ success: Bool) {
-        refreshBadgeView.layer?.removeAnimation(forKey: "refresh")
-        badgeRestoreWorkItem?.cancel()
-        isConnectionFailed = !success
-        let symbolName = success ? "checkmark" : "exclamationmark"
-        let description = success ? L10n.refreshSuccess : L10n.refreshFailure
-        let tintColor = success ? GooglePalette.green : GooglePalette.red
-        refreshBadgeView.image = Self.tintedSymbol(symbolName, description: description, color: tintColor)
-        iconButton.setAccessibilityLabel(description)
-
-        let restore = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            self.badgeRestoreWorkItem = nil
-            self.isManualRefreshActive = false
-            self.iconButton.isEnabled = true
-            self.applyIdleRefreshBadge()
-        }
-        badgeRestoreWorkItem = restore
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: restore)
+    func setSilentRefreshing(_ refreshing: Bool) {
+        refreshBadgeView.setSilentRefreshing(refreshing, on: iconButton)
     }
 
-    private func applyIdleRefreshBadge() {
-        if isConnectionFailed {
-            refreshBadgeView.image = Self.tintedSymbol(
-                "exclamationmark",
-                description: L10n.fetchFailed,
-                color: GooglePalette.red
-            )
-            iconButton.setAccessibilityLabel(L10n.fetchFailed)
-        } else {
-            refreshBadgeView.image = Self.tintedSymbol(
-                "arrow.clockwise",
-                description: L10n.refreshNow,
-                color: GooglePalette.badgeBlue
-            )
-            iconButton.setAccessibilityLabel(L10n.refreshAntigravityAccessibility)
-        }
+    func showRefreshResult(_ success: Bool) {
+        refreshBadgeView.showManualRefreshResult(success, on: iconButton)
     }
 
     private func configure() {
@@ -182,14 +172,6 @@ final class AntigravityTouchBarView: NSView {
         iconButton.toolTip = L10n.refreshNow
         iconButton.setAccessibilityLabel(L10n.refreshAntigravityAccessibility)
 
-        refreshBadgeView.image = Self.tintedSymbol(
-            "arrow.clockwise",
-            description: L10n.refreshNow,
-            color: GooglePalette.badgeBlue
-        )
-        refreshBadgeView.imageScaling = .scaleProportionallyUpOrDown
-        refreshBadgeView.translatesAutoresizingMaskIntoConstraints = false
-        refreshBadgeView.wantsLayer = true
         iconButton.addSubview(refreshBadgeView)
 
         primaryRowsStack.setViews([fiveHourRow, weeklyRow, singleLimitRow], in: .leading)
@@ -228,6 +210,20 @@ final class AntigravityTouchBarView: NSView {
 
         addSubview(bodyStack)
 
+        for button in [primaryResetToggleButton, secondaryResetToggleButton] {
+            button.title = ""
+            button.isBordered = false
+            button.isTransparent = true
+            button.focusRingType = .none
+            button.target = self
+            button.action = #selector(toggleResetDisplayMode)
+            button.translatesAutoresizingMaskIntoConstraints = false
+            button.toolTip = L10n.toggleResetTimeMode
+            button.setAccessibilityLabel(L10n.toggleResetTimeMode)
+            button.isHidden = true
+            addSubview(button)
+        }
+
         let primaryWidth = primaryContainer.widthAnchor.constraint(equalToConstant: 566)
         primaryWidthConstraint = primaryWidth
 
@@ -265,52 +261,27 @@ final class AntigravityTouchBarView: NSView {
 
             bodyStack.leadingAnchor.constraint(equalTo: leadingAnchor),
             bodyStack.trailingAnchor.constraint(equalTo: trailingAnchor),
-            bodyStack.centerYAnchor.constraint(equalTo: centerYAnchor)
+            bodyStack.centerYAnchor.constraint(equalTo: centerYAnchor),
+
+            primaryResetToggleButton.trailingAnchor.constraint(equalTo: primaryContainer.trailingAnchor),
+            primaryResetToggleButton.widthAnchor.constraint(equalToConstant: 100),
+            primaryResetToggleButton.heightAnchor.constraint(equalToConstant: 30),
+            primaryResetToggleButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+
+            secondaryResetToggleButton.trailingAnchor.constraint(equalTo: secondaryView.trailingAnchor),
+            secondaryResetToggleButton.widthAnchor.constraint(equalToConstant: 97),
+            secondaryResetToggleButton.heightAnchor.constraint(equalToConstant: 30),
+            secondaryResetToggleButton.centerYAnchor.constraint(equalTo: centerYAnchor)
         ])
     }
 
     @objc private func refreshTapped() {
-        guard iconButton.isEnabled else { return }
-        badgeRestoreWorkItem?.cancel()
-        badgeRestoreWorkItem = nil
-        isManualRefreshActive = true
-        iconButton.isEnabled = false
-        refreshBadgeView.image = Self.tintedSymbol(
-            "arrow.clockwise",
-            description: L10n.refreshNow,
-            color: GooglePalette.badgeBlue
-        )
-        layoutSubtreeIfNeeded()
-        if let layer = refreshBadgeView.layer {
-            let frame = layer.frame
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            layer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
-            layer.position = CGPoint(x: frame.midX, y: frame.midY)
-            CATransaction.commit()
-        }
-        let animation = CABasicAnimation(keyPath: "transform.rotation.z")
-        animation.fromValue = 0
-        animation.toValue = Double.pi * 2
-        animation.duration = 0.65
-        animation.repeatCount = .greatestFiniteMagnitude
-        refreshBadgeView.layer?.add(animation, forKey: "refresh")
+        guard refreshBadgeView.beginManualRefresh(on: iconButton) else { return }
         onRefresh?()
     }
 
-    private static func tintedSymbol(_ name: String, description: String, color: NSColor) -> NSImage? {
-        guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: description)?
-            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 10, weight: .bold)) else {
-            return nil
-        }
-        let image = NSImage(size: symbol.size)
-        image.lockFocus()
-        symbol.draw(at: .zero, from: .zero, operation: .sourceOver, fraction: 1)
-        color.setFill()
-        NSRect(origin: .zero, size: symbol.size).fill(using: .sourceIn)
-        image.unlockFocus()
-        image.isTemplate = false
-        return image
+    @objc private func toggleResetDisplayMode() {
+        onToggleResetDisplayMode?()
     }
 
     private static func antigravityIcon() -> NSImage {
@@ -348,14 +319,15 @@ private final class AntigravityLimitRow: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func updateLimit(title: String, meter: LimitMeter) {
+    func updateLimit(title: String, meter: LimitMeter, preferCountdown: Bool) {
         titleLabel.stringValue = title
         titleLabel.textColor = GooglePalette.titleTextColor(for: meter.remainingPercent)
         batteryBar.remainingPercent = meter.remainingPercent
         batteryBar.isDimmed = false
         remainingLabel.stringValue = L10n.remaining(meter.remainingText)
         remainingLabel.textColor = GooglePalette.mainPercentTextColor(for: meter.remainingPercent)
-        resetLabel.stringValue = meter.resetText
+        resetLabel.font = ResetTimeDisplay.font(size: 12.5, preferCountdown: preferCountdown)
+        resetLabel.stringValue = meter.resetText(preferCountdown: preferCountdown)
     }
 
     func updatePlaceholder(title: String, statusText: String = "--") {
@@ -365,6 +337,7 @@ private final class AntigravityLimitRow: NSView {
         batteryBar.isDimmed = true
         remainingLabel.stringValue = L10n.remaining("--")
         remainingLabel.textColor = GooglePalette.mainPercentText
+        resetLabel.font = ResetTimeDisplay.font(size: 12.5, preferCountdown: false)
         resetLabel.stringValue = statusText
     }
 
@@ -382,6 +355,7 @@ private final class AntigravityLimitRow: NSView {
 
         resetLabel.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)
         resetLabel.textColor = GooglePalette.resetText
+        resetLabel.alignment = .right
         resetLabel.lineBreakMode = .byTruncatingTail
 
         batteryBar.style = .googleGradient
@@ -434,12 +408,13 @@ private final class AntigravitySingleLimitRow: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func update(title: String, meter: LimitMeter) {
+    func update(title: String, meter: LimitMeter, preferCountdown: Bool) {
         titleLabel.stringValue = title
         titleLabel.textColor = GooglePalette.titleTextColor(for: meter.remainingPercent)
         remainingLabel.stringValue = L10n.remaining(meter.remainingText)
         remainingLabel.textColor = GooglePalette.mainPercentTextColor(for: meter.remainingPercent)
-        resetLabel.stringValue = meter.resetText
+        resetLabel.font = ResetTimeDisplay.font(size: 12.5, preferCountdown: preferCountdown)
+        resetLabel.stringValue = meter.resetText(preferCountdown: preferCountdown)
         batteryBar.remainingPercent = meter.remainingPercent
         batteryBar.isDimmed = false
     }
@@ -510,19 +485,27 @@ private final class AntigravitySecondaryGroupView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func update(group: AntigravityQuotaGroupDisplay) {
+    func update(group: AntigravityQuotaGroupDisplay, preferCountdown: Bool) {
         nameLabel.stringValue = group.shortTitle
 
         if let fiveHour = group.fiveHour {
             fiveHourRow.isHidden = false
-            fiveHourRow.update(window: L10n.fiveHourShort, meter: fiveHour)
+            fiveHourRow.update(
+                window: L10n.fiveHourShort,
+                meter: fiveHour,
+                preferCountdown: preferCountdown
+            )
         } else {
             fiveHourRow.isHidden = true
         }
 
         if let weekly = group.weekly {
             weeklyRow.isHidden = false
-            weeklyRow.update(window: L10n.weeklyShort, meter: weekly)
+            weeklyRow.update(
+                window: L10n.weeklyShort,
+                meter: weekly,
+                preferCountdown: preferCountdown
+            )
         } else {
             weeklyRow.isHidden = true
         }
@@ -581,11 +564,12 @@ private final class AntigravitySecondaryLimitRow: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func update(window: String, meter: LimitMeter) {
+    func update(window: String, meter: LimitMeter, preferCountdown: Bool) {
         windowLabel.stringValue = window
         percentLabel.stringValue = meter.remainingText
         percentLabel.textColor = GooglePalette.claudePercentTextColor(for: meter.remainingPercent)
-        resetLabel.stringValue = meter.resetText
+        resetLabel.font = ResetTimeDisplay.font(size: 12, preferCountdown: preferCountdown)
+        resetLabel.stringValue = meter.resetText(preferCountdown: preferCountdown)
     }
 
     private func configure() {
@@ -603,6 +587,7 @@ private final class AntigravitySecondaryLimitRow: NSView {
 
         resetLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
         resetLabel.textColor = GooglePalette.claudeResetText
+        resetLabel.alignment = .right
         resetLabel.lineBreakMode = .byTruncatingTail
 
         let row = NSStackView(views: [windowLabel, percentLabel, resetLabel])

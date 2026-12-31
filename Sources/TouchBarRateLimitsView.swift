@@ -1,5 +1,4 @@
 import AppKit
-import QuartzCore
 
 enum TouchBarPage: String, CaseIterable {
     case cards, heatmap, cost
@@ -21,9 +20,17 @@ enum TouchBarPage: String, CaseIterable {
 
 final class TouchBarRateLimitsView: NSView {
     var onRefresh: (() -> Void)?
+    var onToggleResetDisplayMode: (() -> Void)?
 
     private let codexIconButton = NSButton()
-    private let refreshBadgeView = NSImageView()
+    private let refreshBadgeView = RefreshBadgeView(style: .init(
+        idleColor: CodexPalette.mistBlue,
+        successColor: CodexPalette.success,
+        failureColor: CodexPalette.danger,
+        refreshAccessibility: { L10n.refreshAccessibility },
+        failureAccessibility: { L10n.connectionFailed }
+    ))
+    private let resetTimeToggleButton = NSButton()
     private let resetCreditIconView = NSImageView()
     private let resetCreditCountLabel = NSTextField(labelWithString: "--")
     private let pageDots = NSStackView()
@@ -48,9 +55,6 @@ final class TouchBarRateLimitsView: NSView {
     private var localUsageWarning: String?
     private var hasResetCredits = false
     private var pageRotationTimer: Timer?
-    private var isConnectionFailed = false
-    private var isManualRefreshActive = false
-    private var badgeRestoreWorkItem: DispatchWorkItem?
 
     init() {
         super.init(frame: .zero)
@@ -67,10 +71,7 @@ final class TouchBarRateLimitsView: NSView {
     }
 
     func update(with state: RateLimitDisplayState) {
-        isConnectionFailed = state.connectionState == .failed
-        if !isManualRefreshActive {
-            applyIdleRefreshBadge()
-        }
+        refreshBadgeView.setConnectionFailed(state.connectionState == .failed, on: codexIconButton)
 
         heatmapView.buckets = state.tokenUsage?.dailyUsageBuckets ?? []
         updateResetCreditCard(state.resetCredits)
@@ -86,14 +87,19 @@ final class TouchBarRateLimitsView: NSView {
         let todayText = L10n.todayLocalTokensText(todayTokens)
 
         let proOnly = state.fiveHour == nil && state.weekly != nil
+        let preferCountdown = ResetTimeDisplay.prefersCountdown
         proRow.isHidden = !proOnly
+        resetTimeToggleButton.isHidden = state.fiveHour == nil && state.weekly == nil
+        resetTimeToggleButton.toolTip = L10n.toggleResetTimeMode
+        resetTimeToggleButton.setAccessibilityLabel(L10n.toggleResetTimeMode)
         if proOnly, let weekly = state.weekly {
             fiveHourRow.isHidden = true
             weeklyRow.isHidden = true
             proRow.update(
                 meter: weekly,
                 todayText: todayText,
-                cumulativeText: state.tokenUsage?.cumulativeText ?? L10n.cumulativeText(nil)
+                cumulativeText: state.tokenUsage?.cumulativeText ?? L10n.cumulativeText(nil),
+                preferCountdown: preferCountdown
             )
             return
         }
@@ -103,7 +109,8 @@ final class TouchBarRateLimitsView: NSView {
             fiveHourRow.updateLimit(
                 title: L10n.fiveHour,
                 meter: fiveHour,
-                usageText: todayText
+                usageText: todayText,
+                preferCountdown: preferCountdown
             )
         } else if state.lastUpdated != nil {
             fiveHourRow.isHidden = true
@@ -121,7 +128,8 @@ final class TouchBarRateLimitsView: NSView {
             weeklyRow.updateLimit(
                 title: L10n.weeklyLimit,
                 meter: weekly,
-                usageText: state.tokenUsage?.cumulativeText ?? L10n.cumulativeText(nil)
+                usageText: state.tokenUsage?.cumulativeText ?? L10n.cumulativeText(nil),
+                preferCountdown: preferCountdown
             )
         } else if state.lastUpdated != nil {
             weeklyRow.isHidden = true
@@ -129,6 +137,10 @@ final class TouchBarRateLimitsView: NSView {
             weeklyRow.isHidden = false
             weeklyRow.updatePlaceholder(title: L10n.weeklyLimit, usageText: L10n.cumulativeText(nil))
         }
+    }
+
+    func setSilentRefreshing(_ refreshing: Bool) {
+        refreshBadgeView.setSilentRefreshing(refreshing, on: codexIconButton)
     }
 
     func updateLocalUsage(_ usage: LocalUsageSnapshot?, warning: String?, state: RateLimitDisplayState) {
@@ -190,10 +202,6 @@ final class TouchBarRateLimitsView: NSView {
         codexIconButton.toolTip = L10n.refreshNow
         codexIconButton.setAccessibilityLabel(L10n.refreshAccessibility)
 
-        applyIdleRefreshBadge()
-        refreshBadgeView.imageScaling = .scaleProportionallyUpOrDown
-        refreshBadgeView.translatesAutoresizingMaskIntoConstraints = false
-        refreshBadgeView.wantsLayer = true
         codexIconButton.addSubview(refreshBadgeView)
 
         resetCreditIconView.image = NSImage(
@@ -280,6 +288,18 @@ final class TouchBarRateLimitsView: NSView {
         heatmapToggleButton.setAccessibilityLabel(L10n.switchHeatmap)
         addSubview(heatmapToggleButton)
 
+        resetTimeToggleButton.title = ""
+        resetTimeToggleButton.isBordered = false
+        resetTimeToggleButton.isTransparent = true
+        resetTimeToggleButton.focusRingType = .none
+        resetTimeToggleButton.target = self
+        resetTimeToggleButton.action = #selector(toggleResetDisplayMode)
+        resetTimeToggleButton.translatesAutoresizingMaskIntoConstraints = false
+        resetTimeToggleButton.toolTip = L10n.toggleResetTimeMode
+        resetTimeToggleButton.setAccessibilityLabel(L10n.toggleResetTimeMode)
+        resetTimeToggleButton.isHidden = true
+        addSubview(resetTimeToggleButton)
+
         NSLayoutConstraint.activate([
             widthAnchor.constraint(equalToConstant: 606),
             heightAnchor.constraint(equalToConstant: 30),
@@ -315,92 +335,26 @@ final class TouchBarRateLimitsView: NSView {
             heatmapToggleButton.centerYAnchor.constraint(equalTo: centerYAnchor),
             heatmapToggleButton.widthAnchor.constraint(equalToConstant: 112),
             heatmapToggleButton.heightAnchor.constraint(equalToConstant: 30),
+            resetTimeToggleButton.leadingAnchor.constraint(equalTo: rows.leadingAnchor, constant: 242),
+            resetTimeToggleButton.widthAnchor.constraint(equalToConstant: 100),
+            resetTimeToggleButton.heightAnchor.constraint(equalToConstant: 30),
+            resetTimeToggleButton.centerYAnchor.constraint(equalTo: centerYAnchor),
             pageDots.trailingAnchor.constraint(equalTo: trailingAnchor),
             pageDots.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -1)
         ])
     }
 
     @objc private func refreshTapped() {
-        guard codexIconButton.isEnabled else { return }
-        badgeRestoreWorkItem?.cancel()
-        badgeRestoreWorkItem = nil
-        isManualRefreshActive = true
-        codexIconButton.isEnabled = false
-        refreshBadgeView.image = Self.tintedRefreshSymbol(
-            "arrow.clockwise",
-            description: L10n.refreshNow,
-            color: CodexPalette.mistBlue
-        )
-        layoutSubtreeIfNeeded()
-        if let layer = refreshBadgeView.layer {
-            let frame = layer.frame
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            layer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
-            layer.position = CGPoint(x: frame.midX, y: frame.midY)
-            CATransaction.commit()
-        }
-        let animation = CABasicAnimation(keyPath: "transform.rotation.z")
-        animation.fromValue = 0
-        animation.toValue = Double.pi * 2
-        animation.duration = 0.65
-        animation.repeatCount = .greatestFiniteMagnitude
-        refreshBadgeView.layer?.add(animation, forKey: "refresh")
+        guard refreshBadgeView.beginManualRefresh(on: codexIconButton) else { return }
         onRefresh?()
     }
 
+    @objc private func toggleResetDisplayMode() {
+        onToggleResetDisplayMode?()
+    }
+
     func showRefreshResult(_ success: Bool) {
-        refreshBadgeView.layer?.removeAnimation(forKey: "refresh")
-        badgeRestoreWorkItem?.cancel()
-        isConnectionFailed = !success
-        let symbolName = success ? "checkmark" : "exclamationmark"
-        let description = success ? L10n.refreshSuccess : L10n.refreshFailure
-        let tintColor = success ? CodexPalette.success : CodexPalette.danger
-        refreshBadgeView.image = Self.tintedRefreshSymbol(symbolName, description: description, color: tintColor)
-        codexIconButton.setAccessibilityLabel(description)
-
-        let restore = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            self.badgeRestoreWorkItem = nil
-            self.isManualRefreshActive = false
-            self.codexIconButton.isEnabled = true
-            self.applyIdleRefreshBadge()
-        }
-        badgeRestoreWorkItem = restore
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: restore)
-    }
-
-    private func applyIdleRefreshBadge() {
-        if isConnectionFailed {
-            refreshBadgeView.image = Self.tintedRefreshSymbol(
-                "exclamationmark",
-                description: L10n.connectionFailed,
-                color: CodexPalette.danger
-            )
-            codexIconButton.setAccessibilityLabel(L10n.connectionFailed)
-        } else {
-            refreshBadgeView.image = Self.tintedRefreshSymbol(
-                "arrow.clockwise",
-                description: L10n.refreshNow,
-                color: CodexPalette.mistBlue
-            )
-            codexIconButton.setAccessibilityLabel(L10n.refreshAccessibility)
-        }
-    }
-
-    private static func tintedRefreshSymbol(_ name: String, description: String, color: NSColor) -> NSImage? {
-        guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: description)?
-            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 10, weight: .bold)) else {
-            return nil
-        }
-        let image = NSImage(size: symbol.size)
-        image.lockFocus()
-        symbol.draw(at: .zero, from: .zero, operation: .sourceOver, fraction: 1)
-        color.setFill()
-        NSRect(origin: .zero, size: symbol.size).fill(using: .sourceIn)
-        image.unlockFocus()
-        image.isTemplate = false
-        return image
+        refreshBadgeView.showManualRefreshResult(success, on: codexIconButton)
     }
 
     @objc private func toggleHeatmap() {
@@ -504,7 +458,7 @@ private final class TouchBarLimitRow: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func updateLimit(title: String, meter: LimitMeter, usageText: String) {
+    func updateLimit(title: String, meter: LimitMeter, usageText: String, preferCountdown: Bool) {
         titleLabel.stringValue = title
         titleLabel.textColor = CodexPalette.titleTextColor(for: meter.remainingPercent)
         batteryBar.isHidden = false
@@ -512,7 +466,8 @@ private final class TouchBarLimitRow: NSView {
         batteryBar.isDimmed = false
         remainingLabel.stringValue = L10n.remaining(meter.remainingText)
         remainingLabel.textColor = CodexPalette.remainingText(for: meter.remainingPercent)
-        resetLabel.stringValue = meter.resetText
+        resetLabel.font = ResetTimeDisplay.font(size: 12.5, preferCountdown: preferCountdown)
+        resetLabel.stringValue = meter.resetText(preferCountdown: preferCountdown)
         usageLabel.stringValue = usageText
     }
 
@@ -524,6 +479,7 @@ private final class TouchBarLimitRow: NSView {
         batteryBar.isDimmed = true
         remainingLabel.stringValue = L10n.remaining("--")
         remainingLabel.textColor = CodexPalette.iceBlue
+        resetLabel.font = ResetTimeDisplay.font(size: 12.5, preferCountdown: false)
         resetLabel.stringValue = statusText
         usageLabel.stringValue = usageText
     }
@@ -546,6 +502,7 @@ private final class TouchBarLimitRow: NSView {
 
         resetLabel.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)
         resetLabel.textColor = CodexPalette.resetText
+        resetLabel.alignment = .right
         resetLabel.lineBreakMode = .byTruncatingTail
 
         usageLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
@@ -611,12 +568,13 @@ private final class ProLimitRow: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func update(meter: LimitMeter, todayText: String, cumulativeText: String) {
+    func update(meter: LimitMeter, todayText: String, cumulativeText: String, preferCountdown: Bool) {
         titleLabel.stringValue = L10n.weeklyLimit
         titleLabel.textColor = CodexPalette.titleTextColor(for: meter.remainingPercent)
         remainingLabel.stringValue = L10n.remaining(meter.remainingText)
         remainingLabel.textColor = CodexPalette.remainingText(for: meter.remainingPercent)
-        resetLabel.stringValue = meter.resetText
+        resetLabel.font = ResetTimeDisplay.font(size: 12.5, preferCountdown: preferCountdown)
+        resetLabel.stringValue = meter.resetText(preferCountdown: preferCountdown)
         batteryBar.remainingPercent = meter.remainingPercent
         batteryBar.isDimmed = false
         todayLabel.stringValue = todayText

@@ -78,6 +78,7 @@ enum L10n {
     static var fetchFailed: String { isEnglish ? "Fetch failed" : "获取失败" }
     static var noQuotaData: String { isEnglish ? "No quota data yet" : "暂无配额数据" }
     static var resetPrefix: String { isEnglish ? "Resets" : "重置" }
+    static var toggleResetTimeMode: String { isEnglish ? "Toggle countdown or reset time" : "切换倒计时 / 重置时间" }
 
     static func antigravityStatus(_ state: AntigravityConnectionState, hasData: Bool) -> String {
         let value: String
@@ -170,6 +171,24 @@ enum L10n {
         formatter.timeZone = .current
         formatter.dateFormat = isEnglish ? "MMM d HH:mm" : "MM月dd日 HH:mm"
         return formatter.string(from: date)
+    }
+
+    static func countdownText(until date: Date, now: Date = Date()) -> String {
+        let remaining = date.timeIntervalSince(now)
+        if remaining <= 0 {
+            return isEnglish ? "Resetting" : "即将重置"
+        }
+        if remaining < 60 {
+            return isEnglish ? "in <01m" : "<01分后"
+        }
+        let totalMinutes = Int(remaining / 60)
+        let days = totalMinutes / (24 * 60)
+        let hours = (totalMinutes % (24 * 60)) / 60
+        let minutes = totalMinutes % 60
+        if days > 0 {
+            return String(format: isEnglish ? "in %02dd %02dh" : "%02d天%02d时后", days, hours)
+        }
+        return String(format: isEnglish ? "in %02dh %02dm" : "%02d时%02d分后", hours, minutes)
     }
 
     static func remaining(_ text: String) -> String {

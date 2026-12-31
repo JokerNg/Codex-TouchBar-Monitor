@@ -1,5 +1,14 @@
 import AppKit
 
+extension ResetTimeDisplay {
+    static func font(size: CGFloat, preferCountdown: Bool) -> NSFont {
+        if preferCountdown, L10n.isEnglish {
+            return .monospacedSystemFont(ofSize: size, weight: .semibold)
+        }
+        return .monospacedDigitSystemFont(ofSize: size, weight: .semibold)
+    }
+}
+
 extension NSColor {
     func srgbBlended(with other: NSColor, fraction t: CGFloat) -> NSColor {
         let clamped = max(0, min(1, t))
@@ -100,11 +109,29 @@ final class SegmentedBatteryBar: NSView {
             xRadius: trackRect.height / 2,
             yRadius: trackRect.height / 2
         )
-        trackColor.setFill()
-        trackPath.fill()
-
         let progress = CGFloat(max(0, min(100, remainingPercent)) / 100)
         let progressWidth = trackRect.width * progress
+        let isExhausted = !isDimmed && progressWidth <= 0
+
+        let trackFill = isExhausted
+            ? trackColor.srgbBlended(with: QuotaDecayPalette.lowStart, fraction: 0.16)
+            : trackColor
+        trackFill.setFill()
+        trackPath.fill()
+
+        if isExhausted {
+            let strokeRect = trackRect.insetBy(dx: 0.25, dy: 0.25)
+            let strokePath = NSBezierPath(
+                roundedRect: strokeRect,
+                xRadius: strokeRect.height / 2,
+                yRadius: strokeRect.height / 2
+            )
+            strokePath.lineWidth = 0.5
+            QuotaDecayPalette.lowStart.withAlphaComponent(0.58).setStroke()
+            strokePath.stroke()
+            return
+        }
+
         guard !isDimmed, progressWidth > 0 else {
             return
         }

@@ -7,6 +7,7 @@ protocol RateLimitStoreDelegate: AnyObject {
 final class RateLimitStore {
     weak var delegate: RateLimitStoreDelegate?
     var onManualRefreshResult: ((Bool) -> Void)?
+    var onRefreshingChanged: ((Bool) -> Void)?
     private var manualRefreshPending = false
     private var manualRefreshTimeout: DispatchWorkItem?
 
@@ -34,13 +35,48 @@ final class RateLimitStore {
     }
 
     private let client = CodexAppServerClient()
+    private let refreshInterval: TimeInterval = 60
     private var timer: Timer?
     private var reconnectTimer: Timer?
     private var state = RateLimitDisplayState.initial
+    private var pollingActive = true
+    private var needsRefreshOnResume = false
     private var refreshInFlight = false
     private var tokenUsageInFlight = false
+    private var lastReportedRefreshing = false
     private var isStarted = false
     private let reconnectInterval: TimeInterval = 10
+
+    func setPollingActive(_ active: Bool) {
+        pollingActive = active
+        guard active else {
+            timer?.invalidate()
+            timer = nil
+            reconnectTimer?.invalidate()
+            reconnectTimer = nil
+            return
+        }
+
+        guard isStarted, state.connectionState != .connecting else {
+            return
+        }
+
+        if state.connectionState == .connected {
+            startTimer()
+        }
+
+        let isStale = needsRefreshOnResume
+            || state.connectionState == .failed
+            || state.lastUpdated.map { Date().timeIntervalSince($0) >= refreshInterval } ?? true
+        if isStale {
+            needsRefreshOnResume = false
+            refresh()
+        }
+    }
+
+    func markNeedsRefresh() {
+        needsRefreshOnResume = true
+    }
 
     func start() {
         guard !isStarted else {
@@ -50,7 +86,12 @@ final class RateLimitStore {
         isStarted = true
 
         client.onRateLimitsUpdated = { [weak self] in
-            self?.refresh()
+            guard let self else { return }
+            if self.pollingActive {
+                self.refresh()
+            } else {
+                self.needsRefreshOnResume = true
+            }
         }
         client.onProcessTerminated = { [weak self] in
             self?.handleClientTermination()
@@ -65,8 +106,11 @@ final class RateLimitStore {
     func stop() {
         finishManualRefresh(false)
         isStarted = false
+        pollingActive = false
+        needsRefreshOnResume = false
         refreshInFlight = false
         tokenUsageInFlight = false
+        notifyRefreshingState()
         timer?.invalidate()
         timer = nil
         reconnectTimer?.invalidate()
@@ -77,7 +121,7 @@ final class RateLimitStore {
     }
 
     func refresh() {
-        guard isStarted else {
+        guard isStarted, state.connectionState != .connecting else {
             return
         }
 
@@ -90,7 +134,9 @@ final class RateLimitStore {
             return
         }
 
+        needsRefreshOnResume = false
         refreshInFlight = true
+        notifyRefreshingState()
 
         client.readRateLimits { [weak self] result in
             guard let self else {
@@ -104,6 +150,7 @@ final class RateLimitStore {
                 self.state.connectionState = .connected
                 self.state.lastError = nil
                 self.apply(response)
+                self.notifyRefreshingState()
             case .failure(let error):
                 self.handleFailure(error)
             }
@@ -133,8 +180,15 @@ final class RateLimitStore {
                 self.state.connectionState = .connected
                 self.state.lastError = nil
                 self.publish()
-                self.startTimer()
-                self.refresh()
+                if self.pollingActive {
+                    self.startTimer()
+                    self.needsRefreshOnResume = false
+                    self.refresh()
+                } else if self.state.lastUpdated == nil {
+                    self.refresh()
+                } else {
+                    self.needsRefreshOnResume = true
+                }
             case .failure(let error):
                 self.handleFailure(error)
             }
@@ -143,9 +197,11 @@ final class RateLimitStore {
 
     private func startTimer() {
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+        let newTimer = Timer(timeInterval: refreshInterval, repeats: true) { [weak self] _ in
             self?.refresh()
         }
+        timer = newTimer
+        RunLoop.main.add(newTimer, forMode: .common)
     }
 
     private func apply(_ response: GetAccountRateLimitsResponse) {
@@ -172,6 +228,7 @@ final class RateLimitStore {
 
         refreshInFlight = false
         tokenUsageInFlight = false
+        notifyRefreshingState()
         client.stop()
         state.connectionState = .failed
         state.lastError = error.localizedDescription
@@ -180,14 +237,16 @@ final class RateLimitStore {
     }
 
     private func scheduleReconnect() {
-        guard isStarted, reconnectTimer == nil else {
+        guard isStarted, pollingActive, reconnectTimer == nil else {
             return
         }
 
-        reconnectTimer = Timer.scheduledTimer(withTimeInterval: reconnectInterval, repeats: false) { [weak self] _ in
+        let newTimer = Timer(timeInterval: reconnectInterval, repeats: false) { [weak self] _ in
             self?.reconnectTimer = nil
             self?.connect()
         }
+        reconnectTimer = newTimer
+        RunLoop.main.add(newTimer, forMode: .common)
     }
 
     private func classifyWindows(primary: RateLimitWindow?, secondary: RateLimitWindow?) -> (fiveHour: LimitMeter?, weekly: LimitMeter?) {
@@ -238,12 +297,14 @@ final class RateLimitStore {
         }
 
         tokenUsageInFlight = true
+        notifyRefreshingState()
         client.readUsage { [weak self] result in
             guard let self else {
                 return
             }
 
             self.tokenUsageInFlight = false
+            self.notifyRefreshingState()
             guard self.isStarted else {
                 return
             }
@@ -257,5 +318,12 @@ final class RateLimitStore {
             self.publish()
             self.finishManualRefresh(true)
         }
+    }
+
+    private func notifyRefreshingState() {
+        let active = refreshInFlight || tokenUsageInFlight
+        guard active != lastReportedRefreshing else { return }
+        lastReportedRefreshing = active
+        onRefreshingChanged?(active)
     }
 }

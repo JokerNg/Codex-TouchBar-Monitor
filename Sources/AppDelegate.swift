@@ -54,16 +54,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, RateLimitStoreDelegate
         store.onManualRefreshResult = { [weak self] success in
             self?.touchBarController.showRefreshResult(success)
         }
+        store.onRefreshingChanged = { [weak self] refreshing in
+            self?.touchBarController.setCodexRefreshing(refreshing)
+        }
         antigravityStore.onManualRefreshResult = { [weak self] success in
             self?.touchBarController.showAntigravityRefreshResult(success)
         }
-        configureStatusItem()
-        refreshLocalUsage()
-        let timer = Timer(timeInterval: 60, repeats: true) { [weak self] _ in
-            self?.refreshLocalUsage(force: true)
+        antigravityStore.onRefreshingChanged = { [weak self] refreshing in
+            self?.touchBarController.setAntigravityRefreshing(refreshing)
         }
-        usageTimer = timer
-        RunLoop.main.add(timer, forMode: .common)
+        configureStatusItem()
         NotificationCenter.default.addObserver(self, selector: #selector(refreshUsageAfterClockChange), name: .NSCalendarDayChanged, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(refreshUsageAfterClockChange), name: NSWorkspace.didWakeNotification, object: nil)
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(handleActivatedApplication(_:)), name: NSWorkspace.didActivateApplicationNotification, object: nil)
@@ -75,11 +75,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, RateLimitStoreDelegate
         } else {
             activeProvider = .codex
         }
-        touchBarController.setActiveProvider(activeProvider)
+        touchBarController.setActiveProvider(activeProvider, animated: false)
 
+        store.setPollingActive(false)
         store.start()
         _ = touchBarController.showSystemTouchBar()
-        syncAntigravityPolling()
+        syncPollingState()
         updateDisplaySourceMenu()
         updateAntigravityQuotaMenu()
         updateTouchBarMenuTitle()
@@ -280,9 +281,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, RateLimitStoreDelegate
     }
 
     @objc private func refreshUsageAfterClockChange(_ notification: Notification) {
-        refreshLocalUsage(force: true)
-        if touchBarController.isTouchBarVisible && activeProvider == .antigravity {
+        guard touchBarController.isTouchBarVisible else {
+            store.markNeedsRefresh()
+            antigravityStore.markNeedsRefresh()
+            return
+        }
+
+        switch activeProvider {
+        case .codex:
+            store.refresh()
+            refreshLocalUsage(force: true)
+            antigravityStore.markNeedsRefresh()
+        case .antigravity:
             antigravityStore.refresh(force: true)
+            store.markNeedsRefresh()
         }
     }
 
@@ -337,14 +349,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, RateLimitStoreDelegate
         if let usageWarning { add(usageWarning) }
     }
 
-    private func syncAntigravityPolling() {
-        antigravityStore.setPollingActive(touchBarController.isTouchBarVisible && activeProvider == .antigravity)
+    private func syncPollingState() {
+        let codexActive = touchBarController.isTouchBarVisible && activeProvider == .codex
+        let antigravityActive = touchBarController.isTouchBarVisible && activeProvider == .antigravity
+
+        store.setPollingActive(codexActive)
+        antigravityStore.setPollingActive(antigravityActive)
+
+        if codexActive {
+            refreshLocalUsage()
+            if usageTimer == nil {
+                let timer = Timer(timeInterval: 60, repeats: true) { [weak self] _ in
+                    self?.refreshLocalUsage(force: true)
+                }
+                usageTimer = timer
+                RunLoop.main.add(timer, forMode: .common)
+            }
+        } else {
+            usageTimer?.invalidate()
+            usageTimer = nil
+        }
     }
 
     private func switchProvider(to provider: TouchBarProvider) {
         activeProvider = provider
-        touchBarController.setActiveProvider(provider)
-        syncAntigravityPolling()
+        touchBarController.setActiveProvider(provider, animated: true)
+        syncPollingState()
         updateDisplaySourceMenu()
     }
 
@@ -481,7 +511,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, RateLimitStoreDelegate
         } else {
             _ = touchBarController.showSystemTouchBar()
         }
-        syncAntigravityPolling()
+        syncPollingState()
         updateTouchBarMenuTitle()
     }
 
@@ -554,11 +584,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, RateLimitStoreDelegate
 
     @objc private func reloadTouchBarFromMenu(_ sender: AnyObject?) {
         touchBarController.hideSystemTouchBar()
-        syncAntigravityPolling()
+        syncPollingState()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
             guard let self else { return }
             _ = self.touchBarController.showSystemTouchBar()
-            self.syncAntigravityPolling()
+            self.syncPollingState()
             self.updateTouchBarMenuTitle()
         }
     }

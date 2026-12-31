@@ -43,6 +43,26 @@ struct RateLimitResetCreditResponse: Codable {
     let expiresAt: Double?
 }
 
+enum ResetTimeDisplay {
+    private static let defaultsKey = "fiveHourResetCountdown"
+
+    static var prefersCountdown: Bool {
+        get {
+            guard UserDefaults.standard.object(forKey: defaultsKey) != nil else {
+                return true
+            }
+            return UserDefaults.standard.bool(forKey: defaultsKey)
+        }
+        set {
+            UserDefaults.standard.set(newValue, forKey: defaultsKey)
+        }
+    }
+
+    static func toggle() {
+        prefersCountdown = !prefersCountdown
+    }
+}
+
 struct LimitMeter: Equatable {
     let remainingPercent: Double
     private let resetDate: Date?
@@ -54,6 +74,16 @@ struct LimitMeter: Equatable {
     var resetText: String {
         guard let resetDate else {
             return "--"
+        }
+        return L10n.dateTime(resetDate)
+    }
+
+    func resetText(preferCountdown: Bool, now: Date = Date()) -> String {
+        guard let resetDate else {
+            return "--"
+        }
+        if preferCountdown {
+            return L10n.countdownText(until: resetDate, now: now)
         }
         return L10n.dateTime(resetDate)
     }
