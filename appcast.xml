@@ -3,15 +3,15 @@
   <channel>
     <title>CodexTouchBarMonitor Updates</title>
     <item>
-      <title>0.1.22</title>
-      <pubDate>Sat, 26 Dec 2026 20:03:25 +0000</pubDate>
-      <sparkle:version>23</sparkle:version>
-      <sparkle:shortVersionString>0.1.22</sparkle:shortVersionString>
+      <title>0.1.23</title>
+      <pubDate>Thu, 31 Dec 2026 02:56:15 +0000</pubDate>
+      <sparkle:version>24</sparkle:version>
+      <sparkle:shortVersionString>0.1.23</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>11.0</sparkle:minimumSystemVersion>
       <enclosure
-        url="https://github.com/JokerNg/Codex-TouchBar-Monitor/releases/download/v0.1.22/CodexTouchBarMonitor-0.1.22.dmg"
-        sparkle:edSignature="kzvI03bsPvGq3Zufnp/0iIhO60vCH1z7NEY0+cLdOlhTgHZ3yuze5GXpE08lT6pH2422ySK5XXW99hQKjRL9Cw=="
-        length="3058924"
+        url="https://github.com/JokerNg/Codex-TouchBar-Monitor/releases/download/v0.1.23/CodexTouchBarMonitor-0.1.23.dmg"
+        sparkle:edSignature="e2f1+TvtDCxozYPp4nlZ/Zw89PBzkaSnIX6PZeIErYbLSSgO4KTyYdqicE5soJwOXbnJffAEqGKhIuJ3wpZzCA=="
+        length="3066123"
         type="application/octet-stream" />
     </item>
   </channel>

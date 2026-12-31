@@ -33,8 +33,8 @@ final class TouchBarRateLimitsView: NSView {
     private let resetCreditExpirationLabel = NSTextField(labelWithString: "--")
     private let resetCreditDetails = NSStackView()
     private let resetCreditCard = NSStackView()
-    private let fiveHourRow = TouchBarLimitRow(title: L10n.fiveHour)
-    private let weeklyRow = TouchBarLimitRow(title: L10n.weeklyLimit)
+    private let fiveHourRow = TouchBarLimitRow(title: L10n.fiveHour, usageColor: CodexPalette.todayText)
+    private let weeklyRow = TouchBarLimitRow(title: L10n.weeklyLimit, usageColor: CodexPalette.mistBlue)
     private let proRow = ProLimitRow()
     private let rows = NSStackView()
     private let verticalDivider = NSView()
@@ -48,6 +48,9 @@ final class TouchBarRateLimitsView: NSView {
     private var localUsageWarning: String?
     private var hasResetCredits = false
     private var pageRotationTimer: Timer?
+    private var isConnectionFailed = false
+    private var isManualRefreshActive = false
+    private var badgeRestoreWorkItem: DispatchWorkItem?
 
     init() {
         super.init(frame: .zero)
@@ -64,6 +67,11 @@ final class TouchBarRateLimitsView: NSView {
     }
 
     func update(with state: RateLimitDisplayState) {
+        isConnectionFailed = state.connectionState == .failed
+        if !isManualRefreshActive {
+            applyIdleRefreshBadge()
+        }
+
         heatmapView.buckets = state.tokenUsage?.dailyUsageBuckets ?? []
         updateResetCreditCard(state.resetCredits)
         reconcilePage()
@@ -159,13 +167,13 @@ final class TouchBarRateLimitsView: NSView {
         resetCreditExpirationLabel.stringValue = resetCredits.expirationText
         resetCreditCard.toolTip = L10n.resetCardTooltip(resetCredits.expirationText)
         let color: NSColor = resetCredits.isExpiringSoon
-            ? .systemRed
-            : NSColor(calibratedRed: 0.16, green: 0.86, blue: 1.0, alpha: 1.0)
+            ? CodexPalette.danger
+            : CodexPalette.mistBlue
         resetCreditIconView.contentTintColor = color
-        resetCreditCountLabel.textColor = resetCredits.isExpiringSoon ? .systemRed : GooglePalette.primaryText
+        resetCreditCountLabel.textColor = resetCredits.isExpiringSoon ? CodexPalette.danger : CodexPalette.iceBlue
         resetCreditExpirationLabel.textColor = resetCredits.isExpiringSoon
-            ? NSColor.systemRed.withAlphaComponent(0.92)
-            : GooglePalette.secondaryText
+            ? CodexPalette.danger.withAlphaComponent(0.92)
+            : CodexPalette.resetText
     }
 
     private func configure() {
@@ -182,20 +190,7 @@ final class TouchBarRateLimitsView: NSView {
         codexIconButton.toolTip = L10n.refreshNow
         codexIconButton.setAccessibilityLabel(L10n.refreshAccessibility)
 
-        let refreshColor = NSColor(calibratedRed: 0.16, green: 0.86, blue: 1.0, alpha: 1.0)
-        if let symbol = NSImage(
-            systemSymbolName: "arrow.clockwise",
-            accessibilityDescription: L10n.refreshNow
-        )?.withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 10, weight: .bold)) {
-            let image = NSImage(size: symbol.size)
-            image.lockFocus()
-            symbol.draw(at: .zero, from: .zero, operation: .sourceOver, fraction: 1)
-            refreshColor.setFill()
-            NSRect(origin: .zero, size: symbol.size).fill(using: .sourceIn)
-            image.unlockFocus()
-            image.isTemplate = false
-            refreshBadgeView.image = image
-        }
+        applyIdleRefreshBadge()
         refreshBadgeView.imageScaling = .scaleProportionallyUpOrDown
         refreshBadgeView.translatesAutoresizingMaskIntoConstraints = false
         refreshBadgeView.wantsLayer = true
@@ -205,16 +200,16 @@ final class TouchBarRateLimitsView: NSView {
             systemSymbolName: "arrow.triangle.2.circlepath",
             accessibilityDescription: L10n.resetCard
         )
-        resetCreditIconView.contentTintColor = NSColor(calibratedRed: 0.16, green: 0.86, blue: 1.0, alpha: 1.0)
+        resetCreditIconView.contentTintColor = CodexPalette.mistBlue
         resetCreditIconView.imageScaling = .scaleProportionallyUpOrDown
         resetCreditIconView.translatesAutoresizingMaskIntoConstraints = false
 
         resetCreditCountLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
-        resetCreditCountLabel.textColor = GooglePalette.primaryText
+        resetCreditCountLabel.textColor = CodexPalette.iceBlue
         resetCreditCountLabel.lineBreakMode = .byClipping
 
         resetCreditExpirationLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
-        resetCreditExpirationLabel.textColor = GooglePalette.secondaryText
+        resetCreditExpirationLabel.textColor = CodexPalette.resetText
         resetCreditExpirationLabel.lineBreakMode = .byClipping
 
         resetCreditDetails.setViews([resetCreditCountLabel, resetCreditExpirationLabel], in: .leading)
@@ -248,7 +243,7 @@ final class TouchBarRateLimitsView: NSView {
 
         verticalDivider.translatesAutoresizingMaskIntoConstraints = false
         verticalDivider.wantsLayer = true
-        verticalDivider.layer?.backgroundColor = NSColor(calibratedRed: 0.16, green: 0.86, blue: 1.0, alpha: 0.66).cgColor
+        verticalDivider.layer?.backgroundColor = CodexPalette.divider.cgColor
         verticalDivider.layer?.cornerRadius = 0.5
         addSubview(verticalDivider)
 
@@ -327,7 +322,15 @@ final class TouchBarRateLimitsView: NSView {
 
     @objc private func refreshTapped() {
         guard codexIconButton.isEnabled else { return }
+        badgeRestoreWorkItem?.cancel()
+        badgeRestoreWorkItem = nil
+        isManualRefreshActive = true
         codexIconButton.isEnabled = false
+        refreshBadgeView.image = Self.tintedRefreshSymbol(
+            "arrow.clockwise",
+            description: L10n.refreshNow,
+            color: CodexPalette.mistBlue
+        )
         layoutSubtreeIfNeeded()
         if let layer = refreshBadgeView.layer {
             let frame = layer.frame
@@ -340,32 +343,64 @@ final class TouchBarRateLimitsView: NSView {
         let animation = CABasicAnimation(keyPath: "transform.rotation.z")
         animation.fromValue = 0
         animation.toValue = Double.pi * 2
-        animation.duration = 0.45
+        animation.duration = 0.65
+        animation.repeatCount = .greatestFiniteMagnitude
         refreshBadgeView.layer?.add(animation, forKey: "refresh")
         onRefresh?()
     }
 
     func showRefreshResult(_ success: Bool) {
         refreshBadgeView.layer?.removeAnimation(forKey: "refresh")
-        let original = refreshBadgeView.image
-        if let symbol = NSImage(systemSymbolName: success ? "checkmark" : "exclamationmark", accessibilityDescription: success ? L10n.refreshSuccess : L10n.refreshFailure)?
-            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 10, weight: .bold)) {
-            let image = NSImage(size: symbol.size)
-            image.lockFocus()
-            symbol.draw(at: .zero, from: .zero, operation: .sourceOver, fraction: 1)
-            (success ? NSColor(calibratedRed: 0.16, green: 0.86, blue: 1, alpha: 1) : NSColor.systemRed).setFill()
-            NSRect(origin: .zero, size: symbol.size).fill(using: .sourceIn)
-            image.unlockFocus()
-            image.isTemplate = false
-            refreshBadgeView.image = image
-        }
-        codexIconButton.setAccessibilityLabel(success ? L10n.refreshSuccess : L10n.refreshFailure)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+        badgeRestoreWorkItem?.cancel()
+        isConnectionFailed = !success
+        let symbolName = success ? "checkmark" : "exclamationmark"
+        let description = success ? L10n.refreshSuccess : L10n.refreshFailure
+        let tintColor = success ? CodexPalette.success : CodexPalette.danger
+        refreshBadgeView.image = Self.tintedRefreshSymbol(symbolName, description: description, color: tintColor)
+        codexIconButton.setAccessibilityLabel(description)
+
+        let restore = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            self.refreshBadgeView.image = original
+            self.badgeRestoreWorkItem = nil
+            self.isManualRefreshActive = false
             self.codexIconButton.isEnabled = true
-            self.codexIconButton.setAccessibilityLabel(L10n.refreshAccessibility)
+            self.applyIdleRefreshBadge()
         }
+        badgeRestoreWorkItem = restore
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: restore)
+    }
+
+    private func applyIdleRefreshBadge() {
+        if isConnectionFailed {
+            refreshBadgeView.image = Self.tintedRefreshSymbol(
+                "exclamationmark",
+                description: L10n.connectionFailed,
+                color: CodexPalette.danger
+            )
+            codexIconButton.setAccessibilityLabel(L10n.connectionFailed)
+        } else {
+            refreshBadgeView.image = Self.tintedRefreshSymbol(
+                "arrow.clockwise",
+                description: L10n.refreshNow,
+                color: CodexPalette.mistBlue
+            )
+            codexIconButton.setAccessibilityLabel(L10n.refreshAccessibility)
+        }
+    }
+
+    private static func tintedRefreshSymbol(_ name: String, description: String, color: NSColor) -> NSImage? {
+        guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: description)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 10, weight: .bold)) else {
+            return nil
+        }
+        let image = NSImage(size: symbol.size)
+        image.lockFocus()
+        symbol.draw(at: .zero, from: .zero, operation: .sourceOver, fraction: 1)
+        color.setFill()
+        NSRect(origin: .zero, size: symbol.size).fill(using: .sourceIn)
+        image.unlockFocus()
+        image.isTemplate = false
+        return image
     }
 
     @objc private func toggleHeatmap() {
@@ -411,7 +446,7 @@ final class TouchBarRateLimitsView: NSView {
         cardPageDot.isHidden = !pages.contains(.cards)
         heatmapPageDot.isHidden = !pages.contains(.heatmap)
         costPageDot.isHidden = !pages.contains(.cost)
-        let active = NSColor(calibratedRed: 1.0, green: 0.68, blue: 0.16, alpha: 1).cgColor
+        let active = CodexPalette.periwinkle.cgColor
         let inactive = NSColor(calibratedWhite: 0.25, alpha: 1).cgColor
         cardPageDot.layer?.backgroundColor = currentPage == .cards ? active : inactive
         heatmapPageDot.layer?.backgroundColor = currentPage == .heatmap ? active : inactive
@@ -456,9 +491,11 @@ private final class TouchBarLimitRow: NSView {
     private let remainingLabel = NSTextField(labelWithString: L10n.remaining("--"))
     private let resetLabel = NSTextField(labelWithString: "--")
     private let usageLabel = NSTextField(labelWithString: "--")
+    private let usageColor: NSColor
 
-    init(title: String) {
+    init(title: String, usageColor: NSColor) {
         self.titleLabel = NSTextField(labelWithString: title)
+        self.usageColor = usageColor
         super.init(frame: .zero)
         configure()
     }
@@ -469,20 +506,24 @@ private final class TouchBarLimitRow: NSView {
 
     func updateLimit(title: String, meter: LimitMeter, usageText: String) {
         titleLabel.stringValue = title
+        titleLabel.textColor = CodexPalette.titleTextColor(for: meter.remainingPercent)
         batteryBar.isHidden = false
         batteryBar.remainingPercent = meter.remainingPercent
         batteryBar.isDimmed = false
         remainingLabel.stringValue = L10n.remaining(meter.remainingText)
+        remainingLabel.textColor = CodexPalette.remainingText(for: meter.remainingPercent)
         resetLabel.stringValue = meter.resetText
         usageLabel.stringValue = usageText
     }
 
     func updatePlaceholder(title: String, usageText: String, statusText: String = "--") {
         titleLabel.stringValue = title
+        titleLabel.textColor = CodexPalette.periwinkle
         batteryBar.isHidden = false
         batteryBar.remainingPercent = 0
         batteryBar.isDimmed = true
         remainingLabel.stringValue = L10n.remaining("--")
+        remainingLabel.textColor = CodexPalette.iceBlue
         resetLabel.stringValue = statusText
         usageLabel.stringValue = usageText
     }
@@ -495,20 +536,20 @@ private final class TouchBarLimitRow: NSView {
         translatesAutoresizingMaskIntoConstraints = false
 
         titleLabel.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .bold)
-        titleLabel.textColor = GooglePalette.secondaryText
+        titleLabel.textColor = CodexPalette.periwinkle
         titleLabel.alignment = .right
         titleLabel.lineBreakMode = .byClipping
 
         remainingLabel.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)
-        remainingLabel.textColor = GooglePalette.primaryText
+        remainingLabel.textColor = CodexPalette.iceBlue
         remainingLabel.lineBreakMode = .byTruncatingTail
 
         resetLabel.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)
-        resetLabel.textColor = GooglePalette.secondaryText
+        resetLabel.textColor = CodexPalette.resetText
         resetLabel.lineBreakMode = .byTruncatingTail
 
         usageLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
-        usageLabel.textColor = GooglePalette.secondaryText
+        usageLabel.textColor = usageColor
         usageLabel.lineBreakMode = .byTruncatingTail
 
         batteryBar.translatesAutoresizingMaskIntoConstraints = false
@@ -572,7 +613,9 @@ private final class ProLimitRow: NSView {
 
     func update(meter: LimitMeter, todayText: String, cumulativeText: String) {
         titleLabel.stringValue = L10n.weeklyLimit
+        titleLabel.textColor = CodexPalette.titleTextColor(for: meter.remainingPercent)
         remainingLabel.stringValue = L10n.remaining(meter.remainingText)
+        remainingLabel.textColor = CodexPalette.remainingText(for: meter.remainingPercent)
         resetLabel.stringValue = meter.resetText
         batteryBar.remainingPercent = meter.remainingPercent
         batteryBar.isDimmed = false
@@ -590,31 +633,33 @@ private final class ProLimitRow: NSView {
 
         badgeContainer.translatesAutoresizingMaskIntoConstraints = false
         badgeContainer.wantsLayer = true
-        badgeContainer.layer?.backgroundColor = NSColor.systemOrange.cgColor
+        badgeContainer.layer?.backgroundColor = CodexPalette.periwinkle.cgColor
         badgeContainer.layer?.cornerRadius = 6.5
         badgeContainer.addSubview(badgeLabel)
 
         titleLabel.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .bold)
-        titleLabel.textColor = GooglePalette.secondaryText
+        titleLabel.textColor = CodexPalette.periwinkle
 
         remainingLabel.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)
-        remainingLabel.textColor = GooglePalette.primaryText
+        remainingLabel.textColor = CodexPalette.iceBlue
         remainingLabel.alignment = .right
         remainingLabel.lineBreakMode = .byTruncatingTail
 
         resetLabel.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)
-        resetLabel.textColor = GooglePalette.secondaryText
+        resetLabel.textColor = CodexPalette.resetText
         resetLabel.alignment = .right
         resetLabel.lineBreakMode = .byTruncatingTail
 
         batteryBar.translatesAutoresizingMaskIntoConstraints = false
         batteryBar.isDimmed = true
 
-        for label in [todayLabel, cumulativeLabel] {
-            label.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
-            label.textColor = GooglePalette.secondaryText
-            label.lineBreakMode = .byTruncatingTail
-        }
+        todayLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+        todayLabel.textColor = CodexPalette.todayText
+        todayLabel.lineBreakMode = .byTruncatingTail
+
+        cumulativeLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+        cumulativeLabel.textColor = CodexPalette.mistBlue
+        cumulativeLabel.lineBreakMode = .byTruncatingTail
 
         let header = NSView()
         let details = NSView()
@@ -743,27 +788,22 @@ private final class UsageHeatmapView: NSView {
     }
 
     private func color(for tokens: Int) -> NSColor {
-        let brightness: CGFloat
+        let level: Int
         switch tokens {
         case ...0:
-            return NSColor(calibratedWhite: 0.12, alpha: 1)
+            level = 0
         case ..<25_000_000:
-            brightness = 0.30
+            level = 1
         case ..<50_000_000:
-            brightness = 0.45
+            level = 2
         case ..<75_000_000:
-            brightness = 0.60
+            level = 3
         case ..<100_000_000:
-            brightness = 0.78
+            level = 4
         default:
-            brightness = 1.0
+            level = 5
         }
-        return NSColor(
-            calibratedRed: 0.16 * brightness,
-            green: 0.86 * brightness,
-            blue: brightness,
-            alpha: 1
-        )
+        return CodexPalette.heatmapLevels[level]
     }
 
     private static let dateFormatter: DateFormatter = {
@@ -811,9 +851,9 @@ private final class LocalUsageCostView: NSView {
     private func configure() {
         titleLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
         titleLabel.lineBreakMode = .byTruncatingTail
-        titleLabel.textColor = GooglePalette.primaryText
+        titleLabel.textColor = CodexPalette.iceBlue
         detailLabel.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .regular)
-        detailLabel.textColor = GooglePalette.secondaryText
+        detailLabel.textColor = CodexPalette.periwinkle
         detailLabel.lineBreakMode = .byTruncatingTail
 
         let stack = NSStackView(views: [titleLabel, detailLabel])

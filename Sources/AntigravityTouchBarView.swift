@@ -2,27 +2,34 @@ import AppKit
 import QuartzCore
 
 enum GooglePalette {
-    static let blue = NSColor(srgbRed: 0.259, green: 0.522, blue: 0.957, alpha: 1.0)         // #4285F4
-    static let purple = NSColor(srgbRed: 0.608, green: 0.447, blue: 0.796, alpha: 1.0)       // #9B72CB
-    static let lightBlue = NSColor(srgbRed: 0.541, green: 0.706, blue: 0.973, alpha: 1.0)    // #8AB4F8
-    static let green = NSColor(srgbRed: 0.204, green: 0.659, blue: 0.325, alpha: 1.0)        // #34A853
-    static let yellow = NSColor(srgbRed: 0.984, green: 0.737, blue: 0.020, alpha: 1.0)       // #FBBC05
-    static let red = NSColor(srgbRed: 0.918, green: 0.263, blue: 0.208, alpha: 1.0)          // #EA4335
-    static let track = NSColor(srgbRed: 0.157, green: 0.165, blue: 0.173, alpha: 0.95)       // #282A2C
-    static let primaryText = NSColor(srgbRed: 0.910, green: 0.918, blue: 0.929, alpha: 1.0)  // #E8EAED
-    static let secondaryText = NSColor(srgbRed: 0.604, green: 0.627, blue: 0.651, alpha: 1.0)// #9AA0A6
-    static let divider = NSColor(srgbRed: 0.373, green: 0.388, blue: 0.408, alpha: 0.65)     // #5F6368
+    static let barStart = NSColor(srgbRed: 0.357, green: 0.608, blue: 1.000, alpha: 1.0)         // #5B9BFF
+    static let barMid = NSColor(srgbRed: 0.545, green: 0.486, blue: 1.000, alpha: 1.0)           // #8B7CFF
+    static let barEnd = NSColor(srgbRed: 0.816, green: 0.635, blue: 1.000, alpha: 1.0)           // #D0A2FF
+    static let badgeBlue = NSColor(srgbRed: 0.431, green: 0.643, blue: 1.000, alpha: 1.0)        // #6EA4FF
+    static let green = NSColor(srgbRed: 0.204, green: 0.659, blue: 0.325, alpha: 1.0)            // #34A853
+    static let yellow = NSColor(srgbRed: 0.984, green: 0.737, blue: 0.020, alpha: 1.0)           // #FBBC05
+    static let red = NSColor(srgbRed: 0.918, green: 0.263, blue: 0.208, alpha: 1.0)              // #EA4335
+    static let track = NSColor(srgbRed: 0.157, green: 0.165, blue: 0.173, alpha: 0.95)           // #282A2C
+    static let primaryText = NSColor(srgbRed: 0.910, green: 0.918, blue: 0.929, alpha: 1.0)      // #E8EAED
+    static let secondaryText = NSColor(srgbRed: 0.604, green: 0.627, blue: 0.651, alpha: 1.0)    // #9AA0A6
+    static let titleText = NSColor(srgbRed: 0.541, green: 0.722, blue: 1.000, alpha: 1.0)        // #8AB8FF
+    static let mainPercentText = NSColor(srgbRed: 0.875, green: 0.761, blue: 1.000, alpha: 1.0)  // #DFC2FF
+    static let resetText = NSColor(srgbRed: 0.620, green: 0.655, blue: 0.722, alpha: 1.0)        // #9EA7B8
+    static let claudeName = NSColor(srgbRed: 0.902, green: 0.663, blue: 0.482, alpha: 1.0)       // #E6A97B
+    static let claudePercentText = NSColor(srgbRed: 0.961, green: 0.835, blue: 0.722, alpha: 1.0)// #F5D5B8
+    static let claudeResetText = NSColor(srgbRed: 0.706, green: 0.733, blue: 0.776, alpha: 1.0)  // #B4BBC6
+    static let divider = badgeBlue.withAlphaComponent(0.66)                                      // #6EA4FF @ 66%
 
-    static func barColor(for remainingPercent: Double) -> NSColor {
-        if remainingPercent <= 20 { return red }
-        if remainingPercent <= 45 { return yellow }
-        return blue
+    static func titleTextColor(for remainingPercent: Double) -> NSColor {
+        titleText.srgbBlended(with: QuotaDecayPalette.lowStart, fraction: QuotaDecayPalette.fraction(for: remainingPercent))
     }
 
-    static func percentTextColor(for remainingPercent: Double) -> NSColor {
-        if remainingPercent <= 20 { return red }
-        if remainingPercent <= 45 { return yellow }
-        return lightBlue
+    static func mainPercentTextColor(for remainingPercent: Double) -> NSColor {
+        mainPercentText.srgbBlended(with: QuotaDecayPalette.lowEnd, fraction: QuotaDecayPalette.fraction(for: remainingPercent))
+    }
+
+    static func claudePercentTextColor(for remainingPercent: Double) -> NSColor {
+        claudePercentText.srgbBlended(with: QuotaDecayPalette.lowStart, fraction: QuotaDecayPalette.fraction(for: remainingPercent))
     }
 }
 
@@ -45,6 +52,9 @@ final class AntigravityTouchBarView: NSView {
     private let summaryLabel = NSTextField(wrappingLabelWithString: "")
 
     private let bodyStack = NSStackView()
+    private var isConnectionFailed = false
+    private var isManualRefreshActive = false
+    private var badgeRestoreWorkItem: DispatchWorkItem?
 
     init() {
         super.init(frame: .zero)
@@ -56,6 +66,11 @@ final class AntigravityTouchBarView: NSView {
     }
 
     func update(with state: AntigravityDisplayState) {
+        isConnectionFailed = state.connectionState == .failed
+        if !isManualRefreshActive {
+            applyIdleRefreshBadge()
+        }
+
         if state.groups.isEmpty, let summary = state.summaryText {
             primaryContainer.isHidden = true
             dividerContainer.isHidden = true
@@ -116,18 +131,40 @@ final class AntigravityTouchBarView: NSView {
 
     func showRefreshResult(_ success: Bool) {
         refreshBadgeView.layer?.removeAnimation(forKey: "refresh")
-        let original = refreshBadgeView.image
+        badgeRestoreWorkItem?.cancel()
+        isConnectionFailed = !success
         let symbolName = success ? "checkmark" : "exclamationmark"
         let description = success ? L10n.refreshSuccess : L10n.refreshFailure
         let tintColor = success ? GooglePalette.green : GooglePalette.red
         refreshBadgeView.image = Self.tintedSymbol(symbolName, description: description, color: tintColor)
         iconButton.setAccessibilityLabel(description)
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+        let restore = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            self.refreshBadgeView.image = original
+            self.badgeRestoreWorkItem = nil
+            self.isManualRefreshActive = false
             self.iconButton.isEnabled = true
-            self.iconButton.setAccessibilityLabel(L10n.refreshAntigravityAccessibility)
+            self.applyIdleRefreshBadge()
+        }
+        badgeRestoreWorkItem = restore
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: restore)
+    }
+
+    private func applyIdleRefreshBadge() {
+        if isConnectionFailed {
+            refreshBadgeView.image = Self.tintedSymbol(
+                "exclamationmark",
+                description: L10n.fetchFailed,
+                color: GooglePalette.red
+            )
+            iconButton.setAccessibilityLabel(L10n.fetchFailed)
+        } else {
+            refreshBadgeView.image = Self.tintedSymbol(
+                "arrow.clockwise",
+                description: L10n.refreshNow,
+                color: GooglePalette.badgeBlue
+            )
+            iconButton.setAccessibilityLabel(L10n.refreshAntigravityAccessibility)
         }
     }
 
@@ -148,7 +185,7 @@ final class AntigravityTouchBarView: NSView {
         refreshBadgeView.image = Self.tintedSymbol(
             "arrow.clockwise",
             description: L10n.refreshNow,
-            color: GooglePalette.blue
+            color: GooglePalette.badgeBlue
         )
         refreshBadgeView.imageScaling = .scaleProportionallyUpOrDown
         refreshBadgeView.translatesAutoresizingMaskIntoConstraints = false
@@ -234,7 +271,15 @@ final class AntigravityTouchBarView: NSView {
 
     @objc private func refreshTapped() {
         guard iconButton.isEnabled else { return }
+        badgeRestoreWorkItem?.cancel()
+        badgeRestoreWorkItem = nil
+        isManualRefreshActive = true
         iconButton.isEnabled = false
+        refreshBadgeView.image = Self.tintedSymbol(
+            "arrow.clockwise",
+            description: L10n.refreshNow,
+            color: GooglePalette.badgeBlue
+        )
         layoutSubtreeIfNeeded()
         if let layer = refreshBadgeView.layer {
             let frame = layer.frame
@@ -247,7 +292,8 @@ final class AntigravityTouchBarView: NSView {
         let animation = CABasicAnimation(keyPath: "transform.rotation.z")
         animation.fromValue = 0
         animation.toValue = Double.pi * 2
-        animation.duration = 0.45
+        animation.duration = 0.65
+        animation.repeatCount = .greatestFiniteMagnitude
         refreshBadgeView.layer?.add(animation, forKey: "refresh")
         onRefresh?()
     }
@@ -304,17 +350,21 @@ private final class AntigravityLimitRow: NSView {
 
     func updateLimit(title: String, meter: LimitMeter) {
         titleLabel.stringValue = title
+        titleLabel.textColor = GooglePalette.titleTextColor(for: meter.remainingPercent)
         batteryBar.remainingPercent = meter.remainingPercent
         batteryBar.isDimmed = false
         remainingLabel.stringValue = L10n.remaining(meter.remainingText)
+        remainingLabel.textColor = GooglePalette.mainPercentTextColor(for: meter.remainingPercent)
         resetLabel.stringValue = meter.resetText
     }
 
     func updatePlaceholder(title: String, statusText: String = "--") {
         titleLabel.stringValue = title
+        titleLabel.textColor = GooglePalette.titleText
         batteryBar.remainingPercent = 0
         batteryBar.isDimmed = true
         remainingLabel.stringValue = L10n.remaining("--")
+        remainingLabel.textColor = GooglePalette.mainPercentText
         resetLabel.stringValue = statusText
     }
 
@@ -322,16 +372,16 @@ private final class AntigravityLimitRow: NSView {
         translatesAutoresizingMaskIntoConstraints = false
 
         titleLabel.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .bold)
-        titleLabel.textColor = GooglePalette.secondaryText
+        titleLabel.textColor = GooglePalette.titleText
         titleLabel.alignment = .right
         titleLabel.lineBreakMode = .byClipping
 
         remainingLabel.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)
-        remainingLabel.textColor = GooglePalette.primaryText
+        remainingLabel.textColor = GooglePalette.mainPercentText
         remainingLabel.lineBreakMode = .byTruncatingTail
 
         resetLabel.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)
-        resetLabel.textColor = GooglePalette.secondaryText
+        resetLabel.textColor = GooglePalette.resetText
         resetLabel.lineBreakMode = .byTruncatingTail
 
         batteryBar.style = .googleGradient
@@ -386,7 +436,9 @@ private final class AntigravitySingleLimitRow: NSView {
 
     func update(title: String, meter: LimitMeter) {
         titleLabel.stringValue = title
+        titleLabel.textColor = GooglePalette.titleTextColor(for: meter.remainingPercent)
         remainingLabel.stringValue = L10n.remaining(meter.remainingText)
+        remainingLabel.textColor = GooglePalette.mainPercentTextColor(for: meter.remainingPercent)
         resetLabel.stringValue = meter.resetText
         batteryBar.remainingPercent = meter.remainingPercent
         batteryBar.isDimmed = false
@@ -396,13 +448,13 @@ private final class AntigravitySingleLimitRow: NSView {
         translatesAutoresizingMaskIntoConstraints = false
 
         titleLabel.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .bold)
-        titleLabel.textColor = GooglePalette.secondaryText
+        titleLabel.textColor = GooglePalette.titleText
 
         remainingLabel.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)
-        remainingLabel.textColor = GooglePalette.primaryText
+        remainingLabel.textColor = GooglePalette.mainPercentText
 
         resetLabel.font = .monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)
-        resetLabel.textColor = GooglePalette.secondaryText
+        resetLabel.textColor = GooglePalette.resetText
         resetLabel.alignment = .right
         resetLabel.lineBreakMode = .byTruncatingTail
 
@@ -480,7 +532,7 @@ private final class AntigravitySecondaryGroupView: NSView {
         translatesAutoresizingMaskIntoConstraints = false
 
         nameLabel.font = .systemFont(ofSize: 12, weight: .semibold)
-        nameLabel.textColor = GooglePalette.primaryText
+        nameLabel.textColor = GooglePalette.claudeName
         nameLabel.lineBreakMode = .byTruncatingTail
         nameLabel.translatesAutoresizingMaskIntoConstraints = false
 
@@ -532,7 +584,7 @@ private final class AntigravitySecondaryLimitRow: NSView {
     func update(window: String, meter: LimitMeter) {
         windowLabel.stringValue = window
         percentLabel.stringValue = meter.remainingText
-        percentLabel.textColor = GooglePalette.percentTextColor(for: meter.remainingPercent)
+        percentLabel.textColor = GooglePalette.claudePercentTextColor(for: meter.remainingPercent)
         resetLabel.stringValue = meter.resetText
     }
 
@@ -540,17 +592,17 @@ private final class AntigravitySecondaryLimitRow: NSView {
         translatesAutoresizingMaskIntoConstraints = false
 
         windowLabel.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
-        windowLabel.textColor = GooglePalette.secondaryText
+        windowLabel.textColor = GooglePalette.resetText
         windowLabel.alignment = .right
         windowLabel.lineBreakMode = .byClipping
 
         percentLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
-        percentLabel.textColor = GooglePalette.lightBlue
+        percentLabel.textColor = GooglePalette.claudePercentText
         percentLabel.alignment = .right
         percentLabel.lineBreakMode = .byClipping
 
-        resetLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
-        resetLabel.textColor = GooglePalette.secondaryText
+        resetLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+        resetLabel.textColor = GooglePalette.claudeResetText
         resetLabel.lineBreakMode = .byTruncatingTail
 
         let row = NSStackView(views: [windowLabel, percentLabel, resetLabel])
